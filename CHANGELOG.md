@@ -12,6 +12,8 @@
 - `KANPredictor.params` and `KANPredictor.seed` are gone, so a freeze path into a
   KAN's weights now starts at `layers`.
 - `KANPredictor` rejects a `grid_size` below 1 at construction.
+- JAX 0.11 and 0.12 are supported, so the package installs beside others that need
+  them, such as jaxgsa. Python 3.11 stays on JAX 0.10, the last to support it.
 
 ## 0.4.0 — 2026-12-26
 
