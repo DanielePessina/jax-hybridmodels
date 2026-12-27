@@ -348,6 +348,55 @@ at each end. To make a quantity at new conditions a parameter, rewrite the model
 around those conditions, as the [shelf life](/examples/shelf-life#at-another-storage-temperature)
 example does for a storage temperature.
 
+### Choosing the next experiment
+
+`rank_experiments` compares experiments you have not run by what each would add to the
+data you have. A candidate is an ordinary experiment with the conditions, sampling times
+and `variance` you expect. Its measured `values` are not read, so zeros will do.
+
+<<< @/../examples/identifiability/arrhenius.py#design
+
+```text
+Experiment ranking (6 candidates, gain in nats)
+  new T=300     0.066
+  new T=280     0.058
+  new T=320     0.003
+  new T=340     0.000
+  new T=360     0.000
+  new T=380     0.000
+  Run: new T=300 (+0.066), new T=280 (+0.052)
+standard error of log k(298 K): 0.0055 now, 0.0049 expected
+```
+
+The two coldest temperatures rank first, because they lie on 298 K's side of the data. The
+hot ones add almost nothing about it.
+
+A gain is the expected drop in entropy, in nats, of the estimate's Gaussian
+approximation. It does not depend on units, bounds or warps. `about=` says what you want
+to learn:
+
+- nothing: every free value together, known as D-optimality;
+- names, such as `about="E"`: those values, with the others as nuisances;
+- a function, as for `derived`: a quantity you will use, such as a rate at a
+  temperature you cannot measure.
+
+For a single quantity, a gain `g` shrinks its standard error by a factor of `exp(-g)`.
+`ranking.after()` returns the `FisherResult` to expect once the selected experiments are
+run, so `standard_errors`, `derived` and `unidentified` all work on it.
+
+With `n_select`, experiments are picked one at a time, each given the ones before it, so
+two that teach the same thing are not both picked. Pass `replicates=True` to allow
+repeats of one condition.
+
+What to keep in mind:
+
+- The ranking uses the sensitivities at the current estimate. If that is far off, so is
+  the ranking. Refit and rank again after each round.
+- It assumes the model is right, so it will not suggest an experiment that tests the
+  model. For a mixed model it also takes the fixed network as known.
+- When the data leave a direction unconstrained, a candidate that resolves it has a large
+  gain, and only the order of such gains means something. `summary` says so.
+
 ### Values at a bound
 
 A value is pinned when the data would push it past a bound of its `Parameter`, so

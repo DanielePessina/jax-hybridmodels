@@ -4,6 +4,9 @@
 
 ### Added
 
+- `InferenceProblem.rank_experiments` ranks experiments not yet run by the information
+  each would add about every value, some of them, or a derived quantity, and picks a set
+  to run together. `ExperimentRanking.after` gives the Fisher result to expect from them.
 - `HybridModel.sweep` simulates many values of any parameters and covariates in one
   compiled call and returns an `[n, T, D]` array, the form that jaxgsa and other
   sensitivity, design and optimisation packages take.

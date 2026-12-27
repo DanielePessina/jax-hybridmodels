@@ -5,6 +5,7 @@
 - [`make_problem`](#make_problem)
 - [`InferenceProblem`](#inferenceproblem)
 - [`OptimizeResult`](#optimizeresult)
+- [`ExperimentRanking`](#experimentranking)
 - [`FisherResult`](#fisherresult)
 - [`LaplaceResult`](#laplaceresult)
 - [`DerivedQuantity`](#derivedquantity)
@@ -50,7 +51,7 @@ a failed solve will end the chain with an exception.
 | `log_likelihood` | `Callable | None` | Replaces the Gaussian: ``(pred_obs, bp, noise) -> scalar``, called once per bucket and summed. ``pred_obs`` is ``[N, T, D]``, and ``bp.mask`` says which cells were measured. |
 | `ad_mode` | `{"auto", "forward", "reverse"}` | The autodiff mode for the density. ``"auto"`` uses forward mode for a few free values when the model allows it, and otherwise reverse mode with the model's own adjoint. Forward mode replaces the adjoint with ``diffrax.ForwardMode``, so a ``simulate_fn`` must use ``solver.diffeqsolve`` or pass ``adjoint=solver.adjoint``. ``problem.ad_mode`` says which was used. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2301)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2590)</small>
 
 ---
 
@@ -85,7 +86,7 @@ Build one with [`make_problem`](/api/inference#make_problem). Identity-hashed, s
 | `conditional_on` | `tuple[str, ...]` | Dotted paths of the trainable leaves held fixed. The posterior is conditional on these values and its width does not account for them. |
 | `ad_mode` | `str` | The autodiff mode in use, ``"forward"`` or ``"reverse"``, after ``"auto"`` chose. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L234)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L235)</small>
 
 <a id="inferenceproblemfisher"></a>
 
@@ -112,7 +113,7 @@ takes the same choice with the same default.
 The matrices are in latent coordinates, where the problem lives. Standard
 errors and intervals are reported in physical units by default.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L631)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L635)</small>
 
 <a id="inferenceproblemlaplace"></a>
 
@@ -138,7 +139,7 @@ Hessian of the whole log density; a custom ``log_likelihood`` needs it.
 ``sample`` draws positions that ``physical``, ``predict`` and ``to_arviz``
 take as they take a sampler's output.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L671)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L853)</small>
 
 <a id="inferenceproblemlog_density"></a>
 
@@ -159,7 +160,7 @@ Take its gradient with ``jax.grad``, as samplers do. Its custom gradient
 rule rules out ``jax.jvp`` and ``jax.jacfwd`` on this method, so use them on
 ``log_likelihood`` or ``residuals``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L392)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L393)</small>
 
 <a id="inferenceproblemlog_likelihood"></a>
 
@@ -175,7 +176,7 @@ The log-likelihood of the data, summed over every experiment.
 at a row no channel measured, since a failed solve leaves such rows
 non-finite too.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L331)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L332)</small>
 
 <a id="inferenceproblemoptimize"></a>
 
@@ -205,7 +206,7 @@ Uses ``optimistix.BFGS``. ``rtol`` and ``atol`` are its tolerances on the
 latent values and on the objective. The result's ``problem`` sits at the
 optimum and ``converged`` says whether BFGS met its tolerances.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L581)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L585)</small>
 
 <a id="inferenceproblemphysical"></a>
 
@@ -222,7 +223,7 @@ leaf under its path as it is, and inferred noise as ``"noise.<name>"``.
 ``position`` may be a sampler's output: leading axes such as
 ``[chain, draw]`` stay on every value.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L943)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1125)</small>
 
 <a id="inferenceproblempreconditioned"></a>
 
@@ -254,7 +255,7 @@ guess for the noise helps too.
 | `precision` | `Array | None` | The ``[P, P]`` curvature to use, for a custom likelihood or a better estimate. ``None`` computes the Gauss-Newton ``J^T J + ridge I`` from the whitened residuals and any inferred noise, which needs the Gaussian likelihood. |
 | `ridge` | `float` | Added to the diagonal of the Gauss-Newton curvature in latent units, standing in for the prior so an unidentified direction keeps a finite scale. Ignored with ``precision``. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L410)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L411)</small>
 
 <a id="inferenceproblempredict"></a>
 
@@ -293,7 +294,7 @@ at measured cells.
 A draw whose solve fails on this grid is dropped with a warning, so one bad
 draw on new data or a longer grid does not cost the others.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L966)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1148)</small>
 
 <a id="inferenceproblemprofile"></a>
 
@@ -333,7 +334,7 @@ all, unlike Wald intervals.
 ``name`` is a path as ``physical`` names it, with ``[i]`` for an element
 of an array ``Parameter``, such as ``"k"`` or ``"rates[2]"``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L725)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L907)</small>
 
 <a id="inferenceproblemprofiles"></a>
 
@@ -359,7 +360,45 @@ each extra name costs only its own points. One that fails, for instance
 because the model stops solving far from the optimum, is skipped with a
 warning and the others still run.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L767)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L949)</small>
+
+<a id="inferenceproblemrank_experiments"></a>
+
+#### `InferenceProblem.rank_experiments()`
+
+```python
+rank_experiments(
+    self,
+    candidates: 'Data',
+    *,
+    about: 'str | Sequence[str] | Callable[[dict[str, Array]], Any] | None' = None,
+    n_select: 'int' = 1,
+    replicates: 'bool' = False,
+) -> ExperimentRanking
+```
+
+Rank experiments not yet run by how much each would teach beyond the current data.
+
+Each candidate is an ordinary ``Experiment``: the conditions, start and
+sampling times you would use, and the ``variance`` you expect. Its measured
+``values`` are not read, so zeros will do, but give ``y0`` directly, since a
+``y0_fn`` may read them. The gain is the expected drop in entropy, in nats, of
+the estimate's Gaussian approximation once the candidate is added to the data.
+It does not depend on bounds, warps or units.
+
+The sensitivities are taken at the current position, so the ranking is only as
+good as that estimate. Refit and rank again after each round of experiments.
+
+**Parameters**
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `candidates` | `Dataset | Sequence[Experiment]` | The experiments to choose from. |
+| `about` | `str | Sequence[str] | Callable | None` | What to learn. ``None`` is every free value together (D-optimality). Names, as ``physical`` gives them, count only those values and treat the others as nuisances. A function of the dict ``physical`` returns, as for ``FisherResult.derived``, counts a quantity such as a shelf life; for a scalar, a gain ``g`` shrinks its standard error by ``exp(-g)``. |
+| `n_select` | `int` | How many experiments to choose together. They are picked one at a time, each given those already picked, so two that teach the same thing are not both chosen. That is close to the best set, not guaranteed to be it. |
+| `replicates` | `bool` | Whether the same candidate may be picked more than once. |
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L678)</small>
 
 <a id="inferenceproblemresiduals"></a>
 
@@ -375,7 +414,7 @@ Length is every ``[N, T, D]`` cell, with zero at unmeasured cells, so the
 shape does not depend on the data's mask. ``jax.jacfwd`` applies when the
 model's adjoint supports forward mode.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L299)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L300)</small>
 
 <a id="inferenceproblemto_arviz"></a>
 
@@ -399,7 +438,7 @@ sampler output with the same axes, such as ``{"diverging": ...}``.
 ``conditional_on`` is recorded in the attributes. Needs
 ``pip install jax-hybridmodels[bayes]``, and ArviZ needs Python 3.12.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1070)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1252)</small>
 
 <a id="inferenceproblemto_model"></a>
 
@@ -414,7 +453,7 @@ The given model with this position's values, for ``predict`` and ``save``.
 It keeps the model's own solver, so its solves raise on failure as usual.
 Inferred noise is not part of a model.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L935)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1117)</small>
 
 ---
 
@@ -450,7 +489,69 @@ What [`InferenceProblem.optimize`](/api/inference#inferenceproblemoptimize) foun
 | `gradient` | `dict[str, float]` | The gradient of the log-likelihood or log-posterior at the optimum, per entry as ``physical`` names it, taken in the latent coordinates the search runs in. Near zero at a maximum. An entry that stays large points at the value BFGS could not settle. A value against its bound shows a gradient near zero too, since the squash is flat there; ``fisher`` and the profile flag those. |
 | `gradient_norm` | `float` | The largest entry of ``gradient`` in size, a one-number convergence check. How small is small depends on the curvature: ``fisher`` and ``laplace`` apply the scale-free test, and warn when a Newton step from here would still raise the log density by more than 0.1. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1397)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1619)</small>
+
+---
+
+<a id="experimentranking"></a>
+
+### `ExperimentRanking`
+
+<small>`from jaxhybridmodels.inference import ExperimentRanking`</small>
+
+```python
+ExperimentRanking(
+    exp_ids: 'tuple[str, ...]',
+    gains: 'np.ndarray',
+    selected: 'tuple[str, ...]',
+    selected_gains: 'np.ndarray',
+    current: 'Array',
+    information: 'Array',
+) -> None
+```
+
+Candidate experiments by what each would add, from ``InferenceProblem.rank_experiments``.
+
+**Attributes**
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `exp_ids` | `tuple[str, ...]` | The candidates, in the order given. |
+| `gains` | `np.ndarray` | The gain of each candidate on its own, in nats, in the same order. ``nan`` where the model does not solve. |
+| `selected` | `tuple[str, ...]` | The experiments to run together, in the order they were picked. |
+| `selected_gains` | `np.ndarray` | What each pick adds to the data and the picks before it. |
+| `current` | `Array` | The latent ``[P, P]`` information of the data already there. |
+| `information` | `Array` | The latent ``[N, P, P]`` information each candidate would add. |
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1991)</small>
+
+<a id="experimentrankingafter"></a>
+
+#### `ExperimentRanking.after()`
+
+```python
+after(self, exp_ids: 'str | Sequence[str] | None' = None) -> 'FisherResult'
+```
+
+The Fisher result to expect once these experiments are run, by default ``selected``.
+
+Its ``standard_errors``, ``derived`` and ``unidentified`` say what the new data
+would buy. Name an experiment twice for a replicate, or pass ``[]`` for the data
+as they are.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2020)</small>
+
+<a id="experimentrankingsummary"></a>
+
+#### `ExperimentRanking.summary()`
+
+```python
+summary(self) -> 'str'
+```
+
+The candidates from most to least informative, then the selection.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2036)</small>
 
 ---
 
@@ -487,7 +588,7 @@ a latent; ``condition_number`` is theirs too. ``scaled_eigenvalues`` ascend,
 and the columns of ``scaled_eigenvectors`` are the matching directions over
 ``names``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1676)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1898)</small>
 
 <a id="fisherresultcondition_number"></a>
 
@@ -495,7 +596,7 @@ and the columns of ``scaled_eigenvectors`` are the matching directions over
 
 Largest over smallest eigenvalue; ``inf`` when the smallest is not positive.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1693)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1915)</small>
 
 <a id="fisherresultcorrelation"></a>
 
@@ -513,7 +614,7 @@ rescales each entry. An entry with unbounded spread gets ``nan``: the
 pseudo-inverse describes only the directions the data constrain, so its
 correlation there could even have the wrong sign.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1542)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1764)</small>
 
 <a id="fisherresultderived"></a>
 
@@ -539,7 +640,7 @@ it combines are not, such as the product of two rates when the data see
 only the product. One that depends on an entry against its bound is
 ``nan``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1586)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1808)</small>
 
 <a id="fisherresultintervals"></a>
 
@@ -557,7 +658,7 @@ unconstrained entry's interval reaches its bounds, or infinity without one.
 An entry against its bound gets ``(nan, nan)``, as in ``standard_errors``;
 a profile tells whether the data bound it away from there.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1557)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1779)</small>
 
 <a id="fisherresultphysical_covariance"></a>
 
@@ -573,7 +674,7 @@ The ``[P, P]`` covariance in physical units, by the delta method, in ``names`` o
 physical values only as far as their transforms are close to linear over
 the latent spread; ``intervals`` does not rely on that.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1533)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1755)</small>
 
 <a id="fisherresultsample"></a>
 
@@ -592,7 +693,7 @@ sample(self, *, key: 'Array', n_draws: 'int') -> 'Any'
 distribution, which carries its uncertainty into any function of it, such as
 a prediction at new conditions.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1460)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1682)</small>
 
 <a id="fisherresultstandard_errors"></a>
 
@@ -609,7 +710,7 @@ infinite standard error. An entry against its bound has ``nan`` as its
 physical one: the curvature there describes the squash's flat tail, not
 how far the data let the value move, so no number would be honest.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1519)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1741)</small>
 
 <a id="fisherresultsummary"></a>
 
@@ -621,7 +722,7 @@ summary(self, *, confidence: 'float' = 0.95) -> 'str'
 
 Estimates, standard errors, Wald intervals, correlations and identifiability.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1761)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1983)</small>
 
 <a id="fisherresultunidentified"></a>
 
@@ -642,7 +743,7 @@ has a fixed scale (a box, or a log-warped one-sided bound) and its latent
 standard error passes 1e3. An unbounded value has no such scale, so only
 its collinearity is tested.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1699)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1921)</small>
 
 ---
 
@@ -671,7 +772,7 @@ A Gaussian approximation to the posterior, from [`InferenceProblem.laplace`](/ap
 ``latent`` is its mean and ``covariance`` its covariance, over the latent
 position in ``names`` order.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1769)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2058)</small>
 
 <a id="laplaceresultcorrelation"></a>
 
@@ -689,7 +790,7 @@ rescales each entry. An entry with unbounded spread gets ``nan``: the
 pseudo-inverse describes only the directions the data constrain, so its
 correlation there could even have the wrong sign.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1542)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1764)</small>
 
 <a id="laplaceresultderived"></a>
 
@@ -715,7 +816,7 @@ it combines are not, such as the product of two rates when the data see
 only the product. One that depends on an entry against its bound is
 ``nan``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1586)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1808)</small>
 
 <a id="laplaceresultintervals"></a>
 
@@ -733,7 +834,7 @@ unconstrained entry's interval reaches its bounds, or infinity without one.
 An entry against its bound gets ``(nan, nan)``, as in ``standard_errors``;
 a profile tells whether the data bound it away from there.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1557)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1779)</small>
 
 <a id="laplaceresultphysical_covariance"></a>
 
@@ -749,7 +850,7 @@ The ``[P, P]`` covariance in physical units, by the delta method, in ``names`` o
 physical values only as far as their transforms are close to linear over
 the latent spread; ``intervals`` does not rely on that.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1533)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1755)</small>
 
 <a id="laplaceresultsample"></a>
 
@@ -768,7 +869,7 @@ sample(self, *, key: 'Array', n_draws: 'int') -> 'Any'
 distribution, which carries its uncertainty into any function of it, such as
 a prediction at new conditions.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1460)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1682)</small>
 
 <a id="laplaceresultstandard_errors"></a>
 
@@ -785,7 +886,7 @@ infinite standard error. An entry against its bound has ``nan`` as its
 physical one: the curvature there describes the squash's flat tail, not
 how far the data let the value move, so no number would be honest.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1519)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1741)</small>
 
 <a id="laplaceresultsummary"></a>
 
@@ -797,7 +898,7 @@ summary(self, *, confidence: 'float' = 0.95) -> 'str'
 
 Posterior means, standard deviations, Wald intervals and correlations.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L1777)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2066)</small>
 
 ---
 
@@ -820,7 +921,7 @@ A function of the values with its delta-method standard error, from ``derived``.
 | `estimate` | `ndarray` | The function at the estimate, in the shape ``fn`` returns. |
 | `standard_error` | `ndarray` | Its standard error, same shape. ``inf`` where it depends on a value the data do not constrain, ``nan`` where it depends on one against its bound. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2204)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2493)</small>
 
 <a id="derivedquantityinterval"></a>
 
@@ -841,7 +942,7 @@ A Wald interval, ``estimate`` plus or minus ``z`` standard errors.
 ``z`` the ``confidence`` quantile, as a shelf-life claim needs;
 ``"upper"`` the mirror image.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2220)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2509)</small>
 
 ---
 
@@ -883,7 +984,7 @@ The profile likelihood of one value, from [`InferenceProblem.profile`](/api/infe
 | `stop_reasons` | `tuple[str, str]` | Why each side, below and above, stopped. ``"threshold"`` closed it. The others leave it open: ``"bound"`` (the value reached its bound, so the data do not bound it), ``"max_points"`` (still inside; raise ``max_points``), ``"solve_failed"`` (the model stopped solving) and ``"not_converged"`` (BFGS did not converge where the ratio crossed). |
 | `others_pinned` | `dict[str, str]` | Other values that sat against a bound, ``"lower"`` or ``"upper"``, at some converged point. Re-optimising could not move them further, so the profile may drop faster than it would with that bound widened, and the interval holds for the bounds as set. Empty when nothing was pinned. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2125)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2414)</small>
 
 <a id="profileresultidentifiable"></a>
 
@@ -891,7 +992,7 @@ The profile likelihood of one value, from [`InferenceProblem.profile`](/api/infe
 
 Whether both sides closed at the threshold.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2177)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2466)</small>
 
 <a id="profileresultsummary"></a>
 
@@ -903,7 +1004,7 @@ summary(self) -> 'str'
 
 One line: the interval, and why a side that did not close stopped.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2182)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L2471)</small>
 
 ---
 
@@ -923,4 +1024,4 @@ Proper only on a bounded box, so [`make_problem`](/api/inference#make_problem) r
 value has an open bound or is a network weight. A flat prior is not neutral
 under a warp: on a log-warped parameter it still favours the upper decades.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L130)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/inference.py#L131)</small>
