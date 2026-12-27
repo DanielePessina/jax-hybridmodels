@@ -128,3 +128,46 @@ exactly, and so does `load_petab`. With the `tanh` approximation instead, the re
 the published one to seven decimals. For Philipps, an explicit and an implicit solver
 agree on the value here to six decimals. Solving at `rtol=1e-3` moves it by up to 0.016,
 so a loose tolerance may explain part of the gap, but this has not been confirmed.
+
+## Training from random starts
+
+The same three problems were trained from 16 random starts each, never from the published
+values. One schedule served all of them: 4000 Adam steps at a learning rate of 0.01, the
+second half with cosine decay. The `single` plan fits whole trajectories throughout. The
+`horizon` plan spends the same steps on the first tenth of each trajectory, then a quarter,
+a half and all of it, with [`loss_horizon`](/guide/training).
+
+Log-likelihood on the training data, where higher is better:
+
+| Problem | Plan | Published | Best | Median | Reach published |
+| --- | --- | --- | --- | --- | --- |
+| Dandekar_Patterns2020 | horizon | -118.3 | -124.2 | -156.5 | 0 of 16 |
+| Dandekar_Patterns2020 | single | -118.3 | -148.7 | -668.6 | 0 of 16 |
+| Ko_NeurIPS2023 | horizon | -740.8 | -648.1 | -656.8 | 16 of 16 |
+| Ko_NeurIPS2023 | single | -740.8 | -671.5 | -687.7 | 16 of 16 |
+| Philipps_NPJSystBiolAppl2025 | horizon | -84.0 | -84.4 | -99.4 | 0 of 16 |
+| Philipps_NPJSystBiolAppl2025 | single | -84.0 | -62.3 | -92.8 | 2 of 16 |
+
+Log-likelihood on the held-out data, which chose neither the step nor the start:
+
+| Problem | Plan | Published | Start with the best fit | Median start |
+| --- | --- | --- | --- | --- |
+| Dandekar_Patterns2020 | horizon | -30.4 | -42.9 | -80.1 |
+| Dandekar_Patterns2020 | single | -30.4 | -29.7 | -233.5 |
+| Ko_NeurIPS2023 | horizon | -271.8 | -1790.9 | -1264.9 |
+| Ko_NeurIPS2023 | single | -271.8 | -819.1 | -718.6 |
+| Philipps_NPJSystBiolAppl2025 | horizon | -28.4 | -217.3 | -51.7 |
+| Philipps_NPJSystBiolAppl2025 | single | -28.4 | -4579.7 | -94.2 |
+
+- A growing horizon helped on Dandekar and Ko, where its median and best starts both fit
+  better. On Philipps it did not: plain training fit slightly better.
+- No start reached the published fit on Dandekar. Every start passed it on Ko, whose
+  authors say the published values are not an optimal fit.
+- A better fit was often a worse prediction. The best fits on Ko and Philipps predict the
+  held-out data far worse than the published values do, and nothing here guards against
+  that. In practice, pass `validation=` to `fit`, or add a [penalty](/guide/penalties).
+- The published Philipps values were picked by their score on the held-out data, so that
+  comparison favours them.
+
+This compares fits, not speed, and no other package was run. The script is
+`benchmarks/petab_sciml.py` and every start is in `benchmarks/results`.

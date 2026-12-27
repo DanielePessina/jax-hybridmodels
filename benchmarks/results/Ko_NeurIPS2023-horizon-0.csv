@@ -1,0 +1,9 @@
+problem,plan,steps,seed,start,train_llh,held_out_llh,stop
+Ko_NeurIPS2023,horizon,4000,0,0,-650.2089634781091,-1932.7548610760277,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,1,-651.9218200417228,-661.0699191410106,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,2,-652.4302743714544,-1205.4867043841468,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,3,-655.7728937830858,-487.1282088163931,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,4,-656.6733089314018,-1208.2713021325262,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,5,-659.0493188019959,-2217.1709978835916,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,6,-659.6665575310416,-2531.8333375768443,budget_exhausted
+Ko_NeurIPS2023,horizon,4000,0,7,-659.8970765155345,-3026.252430095472,budget_exhausted

@@ -1,0 +1,9 @@
+problem,plan,steps,seed,start,train_llh,held_out_llh,stop
+Dandekar_Patterns2020,horizon,4000,0,0,-124.19713063252571,-42.86441793966707,budget_exhausted
+Dandekar_Patterns2020,horizon,4000,0,1,-124.32802076553659,-42.85783739631682,budget_exhausted
+Dandekar_Patterns2020,horizon,4000,0,2,-124.41952583769506,-43.32542418371729,budget_exhausted
+Dandekar_Patterns2020,horizon,4000,0,3,-134.5786886469711,-31.98734466233251,budget_exhausted
+Dandekar_Patterns2020,horizon,4000,0,4,-164.24863388566595,-170.80480918138977,budget_exhausted
+Dandekar_Patterns2020,horizon,4000,0,5,-169.27147044077185,-102.6438790537032,budget_exhausted
+Dandekar_Patterns2020,horizon,4000,0,6,-170.40755973096608,-124.68400063709865,diverged
+Dandekar_Patterns2020,horizon,4000,0,7,-448.5036649429798,-inf,diverged
