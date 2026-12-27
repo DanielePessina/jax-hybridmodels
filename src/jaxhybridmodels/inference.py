@@ -86,6 +86,7 @@ from jaxhybridmodels.training.kernels import predict_bucket_obs
 
 __all__ = (
     "DerivedQuantity",
+    "ExperimentRanking",
     "FisherResult",
     "InferenceProblem",
     "LaplaceResult",
@@ -478,17 +479,20 @@ class InferenceProblem:
         return dataclasses.replace(self, position=position, _whitening=None)
 
     def _gauss_newton(self, flat: Array, unravel: Callable[[Array], Any]) -> Array:
-        """``J^T J`` of the curvature residuals at ``flat``: the Fisher information of the Gaussian.
+        """``J^T J`` of the curvature residuals at ``flat``: the Gaussian's Fisher information."""
+        jacobian = self._curvature_jacobian(flat, unravel)
+        return jacobian.T @ jacobian
+
+    def _curvature_jacobian(self, flat: Array, unravel: Callable[[Array], Any]) -> Array:
+        """The Jacobian of the curvature residuals at ``flat``, one row per residual.
 
         P + 1 solves in forward mode, against one reverse pass per cell. Reverse is for
         a simulate_fn whose own adjoint has no forward rule.
         """
         if self.ad_mode == "forward" or _supports_forward(self):
             residuals = self._forward_view()._curvature_residuals
-            jacobian = jax.jacfwd(lambda x: residuals(unravel(x)))(flat)
-        else:
-            jacobian = jax.jacrev(lambda x: self._curvature_residuals(unravel(x)))(flat)
-        return jacobian.T @ jacobian
+            return jax.jacfwd(lambda x: residuals(unravel(x)))(flat)
+        return jax.jacrev(lambda x: self._curvature_residuals(unravel(x)))(flat)
 
     def _scalar(
         self, target: str, unravel: Callable[[Array], Any], *, forward: bool
@@ -659,6 +663,9 @@ class InferenceProblem:
         matrix = self._information(
             caller="fisher", gauss_newton=gauss_newton, target="likelihood", coordinates=coordinates
         )
+        return self._fisher_result(coordinates, matrix)
+
+    def _fisher_result(self, coordinates: _Coordinates, matrix: Array) -> FisherResult:
         covariance, eigenvalues, eigenvectors = _scaled_pseudo_inverse(matrix, _UNIDENTIFIED)
         return FisherResult(
             **coordinates.summary_fields(covariance),
@@ -667,6 +674,181 @@ class InferenceProblem:
             scaled_eigenvalues=eigenvalues,
             scaled_eigenvectors=eigenvectors,
         )
+
+    def rank_experiments(
+        self,
+        candidates: Data,
+        *,
+        about: str | Sequence[str] | Callable[[dict[str, Array]], Any] | None = None,
+        n_select: int = 1,
+        replicates: bool = False,
+    ) -> ExperimentRanking:
+        """Rank experiments not yet run by how much each would teach beyond the current data.
+
+        Each candidate is an ordinary ``Experiment``: the conditions, start and
+        sampling times you would use, and the ``variance`` you expect. Its measured
+        ``values`` are not read, so zeros will do, but give ``y0`` directly, since a
+        ``y0_fn`` may read them. The gain is the expected drop in entropy, in nats, of
+        the estimate's Gaussian approximation once the candidate is added to the data.
+        It does not depend on bounds, warps or units.
+
+        The sensitivities are taken at the current position, so the ranking is only as
+        good as that estimate. Refit and rank again after each round of experiments.
+
+        Parameters
+        ----------
+        candidates : Dataset | Sequence[Experiment]
+            The experiments to choose from.
+        about : str | Sequence[str] | Callable | None
+            What to learn. ``None`` is every free value together (D-optimality). Names,
+            as ``physical`` gives them, count only those values and treat the others as
+            nuisances. A function of the dict ``physical`` returns, as for
+            ``FisherResult.derived``, counts a quantity such as a shelf life; for a
+            scalar, a gain ``g`` shrinks its standard error by ``exp(-g)``.
+        n_select : int
+            How many experiments to choose together. They are picked one at a time, each
+            given those already picked, so two that teach the same thing are not both
+            chosen. That is close to the best set, not guaranteed to be it.
+        replicates : bool
+            Whether the same candidate may be picked more than once.
+        """
+        if self._log_likelihood is not None:
+            raise ValueError("rank_experiments needs the Gaussian likelihood, not a custom one")
+        problem = self._unwhitened()
+        dataset = problem.model._dataset(candidates, "rank_experiments")
+        problem.model._check_shapes(dataset.bucket_payloads[0], "rank_experiments")
+        if not dataset.experiments:
+            raise ValueError("rank_experiments: pass experiments, not a Dataset built by hand")
+        n = len(dataset.experiments)
+        if n_select < 1 or (n_select > n and not replicates):
+            raise ValueError(
+                f"rank_experiments: n_select must be between 1 and the {n} candidates, or more "
+                f"with replicates=True; got {n_select}"
+            )
+
+        coordinates = problem._coordinates()
+        current = problem._information(
+            caller="rank_experiments",
+            gauss_newton=True,
+            target="likelihood",
+            coordinates=coordinates,
+        )
+        added, solved = dataclasses.replace(problem, dataset=dataset)._information_each(coordinates)
+        exp_ids = tuple(experiment.exp_id for experiment in dataset.experiments)
+        if not solved.any():
+            raise ValueError("rank_experiments: the model does not solve for any candidate")
+        if not solved.all():
+            failed = [name for name, ok in zip(exp_ids, solved, strict=True) if not ok]
+            warnings.warn(
+                f"rank_experiments: the model does not solve for {failed}, so their gain is nan",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+
+        free = np.asarray(coordinates.at_bound == "")
+        _warn_about_pinned("rank_experiments", coordinates.names, coordinates.at_bound != "")
+        if not free.any():
+            raise ValueError("rank_experiments: every free value sits against a bound")
+        block = np.ix_(free, free)
+        # Scaled by the information of all the data and candidates together, so the
+        # floor below is relative and the gains do not depend on the latents' units.
+        scale = _unit_scale((current + added.sum(axis=0))[block])
+        scaling = scale[:, None] * scale[None, :]
+        base = current[block] * scaling
+        each = added[:, free][:, :, free] * scaling
+        # A direction the data do not constrain gets this much information, not none,
+        # so its entropy is finite and a candidate that resolves it ranks first.
+        floor = max(1e-10, 10 * free.sum() * float(jnp.finfo(base.dtype).eps))
+        directions = None
+        if about is not None:
+            directions = problem._directions(about, coordinates)[:, free] * scale
+            _check_directions(directions)
+
+        available = solved.copy()
+        first: np.ndarray | None = None
+        chosen: list[int] = []
+        chosen_gains: list[float] = []
+        total = base + floor * jnp.eye(base.shape[0], dtype=base.dtype)
+        for _ in range(n_select):
+            if not available.any():
+                warnings.warn(
+                    f"rank_experiments: only {len(chosen)} candidates could be selected",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                break
+            gains = np.asarray(_information_gains(total, each, directions))
+            if first is None:
+                first = np.where(solved, gains, np.nan)
+            best = int(np.argmax(np.where(available, gains, -np.inf)))
+            chosen.append(best)
+            chosen_gains.append(float(gains[best]))
+            total = total + each[best]
+            available[best] = replicates
+        assert first is not None
+        return ExperimentRanking(
+            exp_ids=exp_ids,
+            gains=first,
+            selected=tuple(exp_ids[i] for i in chosen),
+            selected_gains=np.asarray(chosen_gains),
+            current=current,
+            information=added,
+            _result=functools.partial(problem._fisher_result, coordinates),
+        )
+
+    def _information_each(self, coordinates: _Coordinates) -> tuple[Array, np.ndarray]:
+        """The ``[N, P, P]`` information of each experiment, and whether each one solved.
+
+        In the order of ``dataset.experiments``. One that did not solve gets zeros.
+        """
+        flat, unravel = coordinates.flat, coordinates.unravel
+        jacobian = self._curvature_jacobian(flat, unravel)
+        tree = self._tree(unravel(flat))
+        parts, finite = [], []
+        # The residuals hold every bucket's cells, and then, with inferred noise,
+        # every bucket's log-variance terms in the same order.
+        blocks = jacobian.reshape(2 if tree[_NOISE] else 1, -1, flat.size)
+        start = 0
+        for bp in self.dataset.bucket_payloads:
+            stop = start + bp.mask.size
+            rows = blocks[:, start:stop].reshape(blocks.shape[0], bp.mask.shape[0], -1, flat.size)
+            parts.append(jnp.einsum("bncp,bncq->npq", rows, rows))
+            predicted = self._predictions(tree[_PREDICTORS], bp)
+            finite.append(jnp.isfinite(predicted).all(axis=(1, 2)))
+            start = stop
+        information = jnp.stack([parts[bucket][row] for bucket, row in self.dataset._locations])
+        solved = jnp.stack([finite[bucket][row] for bucket, row in self.dataset._locations])
+        solved = solved & jnp.isfinite(information).all(axis=(1, 2))
+        return jnp.where(solved[:, None, None], information, 0.0), np.array(solved)
+
+    def _directions(
+        self,
+        about: str | Sequence[str] | Callable[[dict[str, Array]], Any],
+        coordinates: _Coordinates,
+    ) -> Array:
+        """The latent gradient of each quantity of interest, ``[Q, P]``."""
+        flat = coordinates.flat
+        if not isinstance(about, (str, Sequence)):
+            fn = about
+
+            def quantity(x: Array) -> Array:
+                return jnp.ravel(jnp.asarray(fn(coordinates.to_physical.values(x))))
+
+            return jax.jacobian(quantity)(flat)
+        wanted: list[int] = []
+        for name in [about] if isinstance(about, str) else about:
+            found = [
+                i
+                for i, entry in enumerate(coordinates.names)
+                if entry == name or entry.startswith(f"{name}[")
+            ]
+            if not found:
+                raise ValueError(
+                    f"rank_experiments: no free value {name!r}; choose from "
+                    f"{list(coordinates.names)}"
+                )
+            wanted += found
+        return jnp.eye(flat.size, dtype=flat.dtype)[np.asarray(wanted, dtype=int)]
 
     def laplace(
         self, *, curvature: Literal["gauss_newton", "exact"] = "gauss_newton"
@@ -1382,6 +1564,46 @@ def _scaled_pseudo_inverse(matrix: Array, cutoff: float) -> tuple[Array, Array, 
     return inverse * scale[:, None] * scale[None, :], eigenvalues, eigenvectors
 
 
+def _check_directions(directions: Array) -> None:
+    """Raise unless the quantities of interest vary, and independently of each other."""
+    size = np.linalg.norm(np.asarray(directions), axis=1, keepdims=True)
+    if directions.shape[0] == 0 or not np.all(np.isfinite(size)) or np.any(size == 0.0):
+        raise ValueError(
+            "rank_experiments: about= must depend, with a finite gradient, on free values that "
+            "are not against a bound"
+        )
+    if np.linalg.matrix_rank(np.asarray(directions) / size) < directions.shape[0]:
+        raise ValueError(
+            "rank_experiments: the quantities in about= repeat each other, or there are more of "
+            "them than free values; leave some out"
+        )
+
+
+@jax.jit
+def _information_gains(total: Array, each: Array, directions: Array | None) -> Array:
+    """The entropy drop from adding each of ``each`` to ``total``, both information matrices.
+
+    Over every value, or over the quantities whose gradients are the rows of
+    ``directions``, whose covariance is ``G C G^T``.
+    """
+    factor = jnp.linalg.cholesky(total)
+    identity = jnp.eye(total.shape[0], dtype=total.dtype)
+    root = jax.scipy.linalg.solve_triangular(factor, identity, lower=True)
+
+    def gain(added: Array) -> Array:
+        # In the coordinates where ``total`` is the identity, so that adding a little
+        # information to a lot does not lose it to rounding.
+        grown = identity + root @ added @ root.T
+        if directions is None:
+            return 0.5 * jnp.linalg.slogdet(grown)[1]
+        spread = root @ directions.T
+        before = jnp.linalg.slogdet(spread.T @ spread)[1]
+        after = jnp.linalg.slogdet(spread.T @ jnp.linalg.solve(grown, spread))[1]
+        return 0.5 * (before - after)
+
+    return jax.lax.map(gain, each)
+
+
 def _loadings(vector: Array, names: Sequence[str]) -> dict[str, float]:
     """The entries a direction loads on, largest first, leaving out loadings below 0.1."""
     values = np.asarray(vector)
@@ -1763,6 +1985,73 @@ class FisherResult(_GaussianSummary):
         lines = self._table("Fisher information", confidence=confidence)
         lines.append(f"  Condition number {self.condition_number:.3g}")
         lines += [f"  Not identified: {_loading_text(d)}" for d in self.unidentified()]
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True, eq=False)
+class ExperimentRanking:
+    """Candidate experiments by what each would add, from ``InferenceProblem.rank_experiments``.
+
+    Attributes
+    ----------
+    exp_ids : tuple[str, ...]
+        The candidates, in the order given.
+    gains : np.ndarray
+        The gain of each candidate on its own, in nats, in the same order. ``nan`` where
+        the model does not solve.
+    selected : tuple[str, ...]
+        The experiments to run together, in the order they were picked.
+    selected_gains : np.ndarray
+        What each pick adds to the data and the picks before it.
+    current : Array
+        The latent ``[P, P]`` information of the data already there.
+    information : Array
+        The latent ``[N, P, P]`` information each candidate would add.
+    """
+
+    exp_ids: tuple[str, ...]
+    gains: np.ndarray
+    selected: tuple[str, ...]
+    selected_gains: np.ndarray
+    current: Array
+    information: Array
+    _result: Callable[[Array], FisherResult] = dataclasses.field(repr=False)
+
+    def after(self, exp_ids: str | Sequence[str] | None = None) -> FisherResult:
+        """The Fisher result to expect once these experiments are run, by default ``selected``.
+
+        Its ``standard_errors``, ``derived`` and ``unidentified`` say what the new data
+        would buy. Name an experiment twice for a replicate, or pass ``[]`` for the data
+        as they are.
+        """
+        chosen = self.selected if exp_ids is None else exp_ids
+        chosen = [chosen] if isinstance(chosen, str) else chosen
+        total = self.current
+        for name in chosen:
+            if name not in self.exp_ids:
+                raise ValueError(f"after: no candidate {name!r}; choose from {list(self.exp_ids)}")
+            total = total + self.information[self.exp_ids.index(name)]
+        return self._result(total)
+
+    def summary(self) -> str:
+        """The candidates from most to least informative, then the selection."""
+        width = max(len(name) for name in self.exp_ids)
+        lines = [f"Experiment ranking ({len(self.exp_ids)} candidates, gain in nats)"]
+        # nan sorts last.
+        for i in np.argsort(-self.gains, kind="stable"):
+            lines.append(f"  {self.exp_ids[i]:<{width}}  {self.gains[i]:8.3f}")
+        picks = ", ".join(
+            f"{name} (+{gain:.3f})"
+            for name, gain in zip(self.selected, self.selected_gains, strict=True)
+        )
+        lines.append(f"  Run: {picks}")
+        loose = self.after([]).unidentified()
+        if loose:
+            lines.append(
+                "  The data leave some directions unconstrained, so gains that resolve one are "
+                "large and only their order means something"
+            )
+            lines += [f"  Not identified yet: {_loading_text(d)}" for d in loose]
         return "\n".join(lines)
 
 

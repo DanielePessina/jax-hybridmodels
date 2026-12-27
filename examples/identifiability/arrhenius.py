@@ -12,6 +12,7 @@ Shows:
 - the same law centred at a reference temperature, which removes the correlation
 - ``profiles`` for likelihood-based intervals that need no Gaussian assumption
 - ``laplace`` for a Gaussian posterior and draws that ``physical`` reads
+- ``rank_experiments`` for the temperature to measure next
 
 Run::
 
@@ -161,6 +162,33 @@ def main() -> None:
     draws = bayesian.physical(laplace.sample(key=jr.key(2), n_draws=2000))
     print({name: f"{float(v.mean()):.4g} +- {float(v.std()):.3g}" for name, v in draws.items()})
     # endregion laplace
+
+    # region design
+    # The same six-point plan at each temperature the reactor allows. The values are unknown.
+    ts = jnp.linspace(0.0, 25.0, 6)
+    candidates = [
+        hm.make_experiment(
+            channels={"y": hm.ChannelObs(ts=ts, values=jnp.zeros(6), variance=NOISE_SD**2)},
+            covariates={"temperature": temperature},
+            y0=[1.0],
+            exp_id=f"new T={temperature:.0f}",
+        )
+        for temperature in (280.0, 300.0, 320.0, 340.0, 360.0, 380.0)
+    ]
+
+    def log_rate_at_room_temperature(values: dict[str, jax.Array]) -> jax.Array:
+        return values["log_A"] - values["E"] / 298.0
+
+    ranking = mle.problem.rank_experiments(
+        candidates, about=log_rate_at_room_temperature, n_select=2
+    )
+    print(ranking.summary())
+    now = fisher.derived(log_rate_at_room_temperature).standard_error
+    expected = ranking.after().derived(log_rate_at_room_temperature).standard_error
+    print(f"standard error of log k(298 K): {now:.4f} now, {expected:.4f} expected")
+    # endregion design
+    if not expected < now:
+        raise SystemExit("more data should shrink the standard error")
 
 
 if __name__ == "__main__":
