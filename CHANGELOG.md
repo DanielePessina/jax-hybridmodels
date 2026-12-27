@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `state_to_output` may declare `predictors`, `covariates` and `ts` by name and
+  receives them as keywords, so a sensor model can be learned or depend on the
+  conditions. One-argument functions work as before.
+- `HybridModel(initial_state_fn=)` computes the starting state from `y0`, the
+  predictors and the covariates, so an unmeasured initial state can be learned.
+  Multiple shooting applies it to the first segment only.
+- The network placement example fits one reactor with a network in five places.
+
 ### Changed
 
 - `KANPredictor` is written in Equinox and no longer wraps jaxkan. Its weights are

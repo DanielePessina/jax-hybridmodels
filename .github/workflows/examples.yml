@@ -44,6 +44,9 @@ jobs:
       - name: Run the pendulum sanity example
         run: uv run python examples/pendulum/train_harmonic.py --no-plot
 
+      - name: Run the network placement example (short)
+        run: uv run python examples/network_placement/train_placements.py --steps 20
+
       - name: Run the SBML-style hybrid example
         run: uv run python examples/sbml_hybrid/train_sbml_hybrid.py
 

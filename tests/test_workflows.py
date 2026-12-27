@@ -1031,6 +1031,131 @@ def test_segments_assemble_into_the_single_solve(oscillator_data):
 
 
 # ---------------------------------------------------------------------------
+# Learned starts and sensors: the pieces around the solve read the predictors
+# ---------------------------------------------------------------------------
+
+SENSOR_TRUTH = {"rate": 0.8, "start": 2.0, "gain": 0.3, "drift": 0.1}
+
+
+def sensed(ts: Any, temp: float) -> Any:
+    """What the sensor reads: decay from 2, a temperature offset and a drift in time."""
+    truth = SENSOR_TRUTH
+    decay = truth["start"] * np.exp(-truth["rate"] * np.asarray(ts))
+    return decay + truth["gain"] * temp + truth["drift"] * np.asarray(ts)
+
+
+def learned_start(y0: Array, predictors: Any, covariates: Any) -> Array:
+    return y0.at[0].set(predictors["start"].value)
+
+
+def sensor(state: Array, *, predictors: Any, covariates: Any, ts: Array) -> Array:
+    offset = predictors["gain"].value * covariates["temp"] + predictors["drift"].value * ts
+    return state + offset[:, None]
+
+
+def sensor_model(**values: float) -> hm.HybridModel:
+    start = {"rate": 0.5, "start": 1.0, "gain": 0.0, "drift": 0.0} | values
+    return hm.HybridModel.from_vector_field(
+        vector_field=lambda t, y, predictors, covariates: -predictors["rate"].value * y,
+        predictors={name: hm.Parameter(value) for name, value in start.items()},
+        state_to_output=sensor,
+        output_channel_names=("signal",),
+        initial_state_fn=learned_start,
+    )
+
+
+@pytest.fixture(scope="session")
+def sensor_data() -> hm.Dataset:
+    """Three temperatures and two grid lengths. The stored y0 is a placeholder."""
+    runs = []
+    for i, (temp, n) in enumerate(((0.0, 9), (1.0, 9), (2.0, 7))):
+        ts = np.linspace(0.5, 4.0, n)
+        runs.append(
+            hm.make_experiment(
+                channels={"signal": hm.ChannelObs(ts=ts, values=sensed(ts, temp), variance=1e-4)},
+                covariates={"temp": temp},
+                y0=[0.0],
+                t0=0.0,
+                exp_id=f"run{i}",
+            )
+        )
+    return hm.make_dataset(runs, output_channel_names=("signal",))
+
+
+def test_learned_start_and_sensor_apply_on_every_prediction_path(sensor_data):
+    model = sensor_model(**SENSOR_TRUTH)
+    for predictions in (model.predict(sensor_data), model.predict(sensor_data, n_points=12)):
+        for i, exp_id in enumerate(("run0", "run1", "run2")):
+            run = predictions[exp_id]
+            np.testing.assert_allclose(run.outputs["signal"], sensed(run.ts, i), atol=1e-4)
+    # The start is not in ts, so the drift has to be read at the returned times.
+    ts = jnp.linspace(1.0, 3.0, 5)
+    direct = model.simulate(ts=ts, t0=0.0, y0=[0.0], covariates={"temp": 1.0})
+    np.testing.assert_allclose(direct.outputs["signal"], sensed(ts, 1.0), atol=1e-4)
+
+
+@pytest.mark.parametrize("segments", [1, 3], ids=["single", "segmented"])
+def test_fit_recovers_a_learned_start_and_sensor(sensor_data, segments):
+    config = hm.OptaxTrainingConfig(
+        phases=(
+            hm.TrainingPhase(steps=200, lr=0.05, shooting_segments=segments),
+            hm.TrainingPhase(steps=600, lr=0.02),
+        )
+    )
+    result = sensor_model().fit(sensor_data, config, key=jr.key(0), verbose=False)
+    fitted = result.model.named_values()
+    for name, value in SENSOR_TRUTH.items():
+        assert float(fitted[name]) == pytest.approx(value, abs=0.02), name
+
+
+def test_evosax_and_the_likelihood_see_the_learned_start_and_sensor(sensor_data):
+    config = hm.EvosaxTrainingConfig(population_size=32, generations=60, init_sigma=0.3)
+    evolved = sensor_model().fit(sensor_data, config, key=jr.key(0), verbose=False)
+    assert evolved.history.loss[-1] < 0.05 * evolved.history.loss[0]
+
+    problem = hm.inference.make_problem(sensor_model(**SENSOR_TRUTH), sensor_data, noise_sd="data")
+    # Residuals vanish at the truth, and every value, the start and the sensor
+    # included, is identified by the data.
+    np.testing.assert_allclose(problem.residuals(problem.position), 0.0, atol=0.02)
+    fisher = problem.fisher()
+    assert set(fisher.standard_errors()) == set(SENSOR_TRUTH)
+    assert not fisher.unidentified()
+
+
+def test_segments_after_the_first_ignore_the_learned_start(sensor_data):
+    from jaxhybridmodels.training.shooting import (
+        build_checked_simulation,
+        initial_nodes,
+        segment_layout,
+        shoot_bucket,
+    )
+
+    model = sensor_model(**SENSOR_TRUTH)
+    bp = sensor_data.bucket_payloads[0]
+    simulate = build_checked_simulation(simulate_fn=model.simulate_fn, solver=model.solver)
+    states, _ = simulate(model.predictors, bp)
+    np.testing.assert_allclose(states[:, 0, 0], SENSOR_TRUTH["start"])
+    nodes = initial_nodes(model.predictors, sensor_data, 3, simulate)
+    assembled, gaps = shoot_bucket(
+        model.predictors,
+        bp,
+        nodes.z[0] * nodes.scale[0],
+        segment_layout(int(bp.ts.shape[1]), 3),
+        simulate_fn=model.simulate_fn,
+        solver=model.solver,
+    )
+    np.testing.assert_allclose(assembled, states, atol=1e-4)
+    np.testing.assert_allclose(gaps, 0.0, atol=1e-4)
+
+    # Where the solve fails, the nodes fall back to the learned start, not to y0.
+    hopeless = hm.SolverConfig(max_steps=1)
+    failing = build_checked_simulation(simulate_fn=model.simulate_fn, solver=hopeless)
+    states, solved = failing(model.predictors, bp)
+    assert not bool(jnp.any(solved))
+    np.testing.assert_allclose(states, SENSOR_TRUTH["start"])
+
+
+# ---------------------------------------------------------------------------
 # Capped buckets: irregular data padded into fewer compiled shapes
 # ---------------------------------------------------------------------------
 

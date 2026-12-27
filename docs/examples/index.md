@@ -16,6 +16,7 @@ uv sync --extra examples
 | --- | --- | --- |
 | [Harmonic oscillator](/examples/pendulum) | `HybridModel` fit, predict and simulate on a one-`Parameter` problem with a known answer. Start here. | `uv run python examples/pendulum/train_harmonic.py --no-plot` |
 | [Crystallisation](/examples/crystallisation) | Irregular multi-channel data, two bounded neural rates, and a population-balance ODE. | `uv run python examples/crystallisation/train_kinetic.py` |
+| [Network placement](/examples/network-placement) | One reactor with a network in five places: the whole right-hand side, a rate law, a parameter, the initial state and the sensor. | `uv run python examples/network_placement/train_placements.py` |
 | [Hybrid ODE](/examples/hybrid-ode) | One network above the solver and one inside the vector field, log warps, and the saturation penalty. | `uv run python examples/hybrid_ode/train_hybrid_ode.py` |
 | [Tubular reactor](/examples/tubular-reactor) | A PDE by the method of lines: a learned rate law in a 50-cell tube observed by four sensors. | `uv run python examples/tubular_reactor/train_tubular_reactor.py` |
 | [Batch reactor](/examples/batch-reactor) | Evosax search, then Optax refinement, on an Arrhenius trunk with a learned residual, compared against per-pH Arrhenius fits on held-out runs. | `uv run python examples/batch_reactor/train_hybrid.py`, then `compare_baselines.py` |

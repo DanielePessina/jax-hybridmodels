@@ -100,7 +100,9 @@ the weights, so read this as a diagnostic and not as an estimate.
 ### Initial states
 
 Some models read `y0` from the first measurement with `y0_fn`. A posterior treats
-that noisy value as exact, which matters most when the early dynamics are fast.
+that noisy value as exact, which matters most when the early dynamics are fast. To
+estimate it instead, make it a `Parameter` read by
+[`initial_state_fn`](/guide/model-interface#learned-initial-states).
 
 ## Noise
 

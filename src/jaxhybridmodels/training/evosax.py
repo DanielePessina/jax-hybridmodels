@@ -90,6 +90,7 @@ from evosax.algorithms.distribution_based.simple_es import SimpleES
 from jax import Array
 from scipy.stats import qmc
 
+from jaxhybridmodels._hooks import observe_bucket
 from jaxhybridmodels.data import BucketPayload, Data, Dataset
 from jaxhybridmodels.objective import Objective, resolve_objective
 from jaxhybridmodels.penalties import select_penalty_points
@@ -214,7 +215,7 @@ def _build_single_eval(
     bucket_payloads: tuple[BucketPayload, ...],
     shares: tuple[Array, ...],
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
     loss_fn: Callable[[Array, BucketPayload], Array],
     bound_penalty_fn: Callable[[Any, tuple[Array, ...]], Array],
@@ -259,7 +260,7 @@ def _build_single_eval(
             # last measurement could still score finite. Any non-finite state is a
             # failure, as it is for inference.
             solved = solved & jnp.all(jnp.isfinite(full_state))
-            pred_obs = jax.vmap(state_to_output)(full_state)
+            pred_obs = observe_bucket(state_to_output, full_state, predictor, bp)
             data_share, penalty_share = split_share(share)
             total = total + data_share * loss_fn(pred_obs, bp)
             if trajectory_penalty_fn is not None and trajectory_penalty_weight != 0.0:
@@ -521,7 +522,7 @@ def _train_with_evosax(
     *,
     objective: Objective | None = None,
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
     trainable: Any = None,
     key: Array,

@@ -36,7 +36,7 @@ phase that changes it costs no recompile. Each experiment's first
 measurement, in any channel, is always kept. A loss that reads only
 channels first measured later can still score nothing at a small horizon.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L194)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L195)</small>
 
 ---
 
@@ -52,7 +52,7 @@ predict_bucket_obs(
     bp: 'BucketPayload',
     *,
     simulate_fn: 'Callable[..., Array]',
-    state_to_output: 'Callable[[Array], Array]',
+    state_to_output: 'Callable[..., Array]',
     solver: 'SolverConfig',
 ) -> Array
 ```
@@ -65,7 +65,7 @@ Each caller wraps it in its own ``eqx.filter_jit``, which is what keeps
 the training and prediction jit caches separate (R-J1): this body is
 traced into whichever kernel calls it.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L235)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L236)</small>
 
 ---
 
@@ -79,7 +79,7 @@ traced into whichever kernel calls it.
 build_bucket_step(
     *,
     simulate_fn: 'Callable[..., Array]',
-    state_to_output: 'Callable[[Array], Array]',
+    state_to_output: 'Callable[..., Array]',
     solver: 'SolverConfig',
     loss_fn: 'Callable[[Array, BucketPayload], Array]',
     trainable: 'Any',
@@ -112,7 +112,7 @@ in a step contributes its own trajectory penalty, unlike the bound
 penalty's once-per-step charge. When it is ``None`` (the default) the loss
 is the data term alone.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L255)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L256)</small>
 
 ---
 
@@ -126,7 +126,7 @@ is the data term alone.
 build_score_bucket(
     *,
     simulate_fn: 'Callable[..., Array]',
-    state_to_output: 'Callable[[Array], Array]',
+    state_to_output: 'Callable[..., Array]',
     solver: 'SolverConfig',
     loss_fn: 'Callable[[Array, BucketPayload], Array]',
     trajectory_penalty_fn: 'Callable[[Array, BucketPayload], Array] | None' = None,
@@ -143,7 +143,7 @@ two attempts. The returned score includes the data loss and, when
 configured, the trajectory penalty; the bound penalty remains
 outside this per-bucket scorer.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L338)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L339)</small>
 
 ---
 
@@ -185,7 +185,7 @@ Returns the gradient of ``weight * penalty``, to add straight onto the
 pooled data gradient. ``penalty`` comes back unweighted, since that
 is what gets reported.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L430)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L431)</small>
 
 ---
 
@@ -209,4 +209,4 @@ The single optimiser update per training step. Build once per
 optimiser; reuse its returned state across steps, rebuilding only at a
 reset/phase boundary.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L479)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/kernels.py#L480)</small>

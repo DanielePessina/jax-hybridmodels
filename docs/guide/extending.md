@@ -28,6 +28,10 @@ def simulate_fn(predictors, ts, covariates, y0, solver):
 `vector_field(t, y, predictors, covariates)`. `state_to_output` maps `[T, S]` to the observed channels `[T, D]`. See
 [Model interface](/guide/model-interface).
 
+`state_to_output` may also declare `predictors`, `covariates` or `ts` by name to
+receive them. `initial_state_fn(y0, predictors, covariates)` computes the state
+each experiment starts from.
+
 ## Losses
 
 A loss is `loss(pred_obs, bp) -> scalar`, passed as the objective's `loss`:

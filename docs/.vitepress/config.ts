@@ -43,6 +43,7 @@ export default defineConfig({
         { text: 'Overview', link: '/examples/' },
         { text: 'Harmonic oscillator', link: '/examples/pendulum' },
         { text: 'Crystallisation', link: '/examples/crystallisation' },
+        { text: 'Network placement', link: '/examples/network-placement' },
         { text: 'Hybrid ODE', link: '/examples/hybrid-ode' },
         { text: 'Tubular reactor', link: '/examples/tubular-reactor' },
         { text: 'Batch reactor', link: '/examples/batch-reactor' },

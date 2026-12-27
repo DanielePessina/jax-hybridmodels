@@ -28,6 +28,7 @@ import numpy as np
 from jax.typing import ArrayLike
 from jaxtyping import Array, Float
 
+from jaxhybridmodels._hooks import observe
 from jaxhybridmodels.data import BucketPayload, Data, Dataset, _per_experiment_arrays
 from jaxhybridmodels.results import ExperimentPrediction, FitResult, PredictionResult
 from jaxhybridmodels.solver import SolverConfig, simulation_state
@@ -64,7 +65,7 @@ def _predict_bucket(
     bp: BucketPayload,
     *,
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
 ) -> Float[Array, "N T D"]:
     """Predict one bucket on its measured grid, ``[N, T, D]``.
@@ -89,7 +90,7 @@ def _predict_grid_bucket(
     grid: Array,
     *,
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
 ) -> Float[Array, "N T_g D"]:
     """Predict one bucket on per-experiment grids ``[N, T_g]``.
@@ -102,7 +103,14 @@ def _predict_grid_bucket(
     def per_experiment(ts: Array, start: Array, covariates: Any, y0: Array) -> Array:
         integration_ts = jnp.concatenate((start[None], ts))
         state = simulation_state(simulate_fn(predictors, integration_ts, covariates, y0, solver))
-        return state_to_output(state)[1:]
+        output = observe(
+            state_to_output,
+            state,
+            predictors=predictors,
+            covariates=covariates,
+            ts=integration_ts,
+        )
+        return output[1:]
 
     return jax.vmap(per_experiment)(grid, bp.ts[:, 0], bp.covariates, bp.y0)
 
