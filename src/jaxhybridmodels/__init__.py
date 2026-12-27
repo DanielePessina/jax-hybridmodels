@@ -69,6 +69,9 @@ if TYPE_CHECKING:
         penalties as penalties,
     )
     from jaxhybridmodels import (
+        petab as petab,
+    )
+    from jaxhybridmodels import (
         prediction as prediction,
     )
     from jaxhybridmodels import (
@@ -219,6 +222,7 @@ _SUBMODULES: frozenset[str] = frozenset(
         "model",
         "objective",
         "penalties",
+        "petab",
         "prediction",
         "predictors",
         "profiles",

@@ -262,11 +262,19 @@ PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "flat_prior",
         ),
     ),
+    (
+        "petab",
+        "PEtab SciML Import",
+        ("load_petab", "PetabProblem", "GraphNetwork"),
+    ),
 )
 
 # Documented names that are not top-level exports, with the module to import
 # them from. Top-level names resolve through ``jaxhybridmodels._EXPORTS``.
 SUBMODULE_SYMBOLS: dict[str, str] = {
+    "GraphNetwork": "jaxhybridmodels.petab",
+    "PetabProblem": "jaxhybridmodels.petab",
+    "load_petab": "jaxhybridmodels.petab",
     "DerivedQuantity": "jaxhybridmodels.inference",
     "FisherResult": "jaxhybridmodels.inference",
     "InferenceProblem": "jaxhybridmodels.inference",

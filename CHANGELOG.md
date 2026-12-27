@@ -10,6 +10,9 @@
 - `HybridModel(initial_state_fn=)` computes the starting state from `y0`, the
   predictors and the covariates, so an unmeasured initial state can be learned.
   Multiple shooting applies it to the first segment only.
+- `jaxhybridmodels.petab.load_petab` reads a PEtab v2 problem, with or without the
+  SciML extension, as a `HybridModel`, a `Dataset`, an `Objective` and a trainable
+  mask. Install with `jax-hybridmodels[petab]` on Python 3.12 or later.
 - The network placement example fits one reactor with a network in five places.
 
 ### Changed

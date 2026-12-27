@@ -37,6 +37,12 @@ dependencies = [
 
 [project.optional-dependencies]
 pandas = ["pandas>=2.2.3"]
+petab = [
+    "h5py>=3.11; python_version >= '3.12'",
+    "petab>=0.11; python_version >= '3.12'",
+    "pyyaml>=6.0; python_version >= '3.12'",
+    "sbmlode>=0.3.4; python_version >= '3.12'",
+]
 bayes = ["blackjax>=1.7.1", "arviz-base>=1.3; python_version >= '3.12'"]
 examples = [
     "matplotlib>=3.10.9",
@@ -105,6 +111,10 @@ dev = [
     "pandas>=3.0.2",
     "blackjax>=1.7.1",
     "arviz-base>=1.3 ; python_full_version >= '3.12'",
+    # tests/test_petab.py, skipped on 3.11, which petab and sbmlode do not support
+    "h5py>=3.11 ; python_full_version >= '3.12'",
+    "petab>=0.11 ; python_full_version >= '3.12'",
+    "sbmlode>=0.3.4 ; python_full_version >= '3.12'",
 ]
 
 [tool.ruff]
