@@ -171,7 +171,8 @@ inside a compiled solve:
 - channel timestamps must be finite and must not repeat;
 - observed `ts` and `values` must have matching lengths;
 - variances must be finite and strictly positive;
-- covariates must be scalars or rank-1 vectors;
+- covariates must be scalars, rank-1 vectors, or a [`Signal`](/guide/profiles-and-schedules#measured-inputs)
+  for an input that changes during the run;
 - all experiments must use the same covariate keys and shapes;
 - each experiment must have at least one timestamp;
 - experiment IDs must be unique.

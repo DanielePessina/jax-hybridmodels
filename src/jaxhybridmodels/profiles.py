@@ -1,5 +1,7 @@
 """Ready-made time profiles for exogenous, time-varying quantities.
 
+For an input that was measured, use :class:`~jaxhybridmodels.Signal` instead.
+
 A hybrid model's vector field often needs a quantity that changes over
 time: a reactor temperature profile, a feed flow that steps on at some
 moment, a ramp between two set-points. ``simulate_fn`` already receives

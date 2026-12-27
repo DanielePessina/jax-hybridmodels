@@ -29,8 +29,10 @@ from jaxhybridmodels.data import (
     Data,
     Dataset,
     Experiment,
+    Signal,
     _per_experiment_arrays,
     make_dataset,
+    signal_jumps,
 )
 from jaxhybridmodels.objective import Objective
 from jaxhybridmodels.prediction import _check_grid_args, _note_user_code, _predict
@@ -69,7 +71,11 @@ class _VectorFieldSimulation:
         self, predictors: Any, ts: Array, covariates: Any, y0: Array, solver: SolverConfig
     ) -> diffrax.Solution:
         return solver.diffeqsolve(
-            diffrax.ODETerm(self._term), ts, y0, args=(predictors, covariates)
+            diffrax.ODETerm(self._term),
+            ts,
+            y0,
+            args=(predictors, covariates),
+            jump_ts=signal_jumps(covariates),
         )
 
 
@@ -161,8 +167,10 @@ class HybridModel(eqx.Module):
 
         ``vector_field(t, y, predictors, covariates) -> dy/dt`` is the whole
         of the physics. The solve uses :meth:`SolverConfig.diffeqsolve` and
-        saves at the requested times. Write ``simulate_fn`` yourself for
-        anything else: events, a per-experiment ``dt0``, several solves.
+        saves at the requested times, ending a step wherever a
+        :class:`~jaxhybridmodels.Signal` among the covariates jumps or bends.
+        Write ``simulate_fn`` yourself for anything else: events,
+        a per-experiment ``dt0``, several solves.
         """
         return cls(
             predictors=predictors,
@@ -210,7 +218,7 @@ class HybridModel(eqx.Module):
         actual shape, and the expected one.
         """
         ts = bp.ts[0]
-        covariates = {name: value[0] for name, value in bp.covariates.items()}
+        covariates = jax.tree.map(lambda value: value[0], bp.covariates)
         y0 = bp.y0[0]
 
         def state_of(predictors: Any) -> Array:
@@ -565,7 +573,10 @@ class HybridModel(eqx.Module):
             )
         offset = int(start < float(values[0]))
         grid = jnp.concatenate((jnp.asarray([start], times.dtype), times)) if offset else times
-        cov = {name: jnp.asarray(value) for name, value in (covariates or {}).items()}
+        cov = {
+            name: value if isinstance(value, Signal) else jnp.asarray(value)
+            for name, value in (covariates or {}).items()
+        }
         with _note_user_code("simulate", self.predictors, cov, initial.shape):
             state = simulation_state(
                 self.simulate_fn(self.predictors, grid, cov, initial, self.solver)

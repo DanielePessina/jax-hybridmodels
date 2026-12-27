@@ -4,6 +4,10 @@
 
 ### Added
 
+- `Signal` holds an input measured over time, such as a logged temperature, among an
+  experiment's covariates. It is read with `covariates["temperature"](t)`, each
+  experiment may have its own points, and `from_vector_field` ends a solver step
+  wherever one jumps or bends. The table loaders build them with `signals=`.
 - `state_to_output` may declare `predictors`, `covariates` and `ts` by name and
   receives them as keywords, so a sensor model can be learned or depend on the
   conditions. One-argument functions work as before.

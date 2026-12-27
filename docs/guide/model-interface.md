@@ -168,7 +168,7 @@ def simulate_fn(predictors, ts, covariates, y0, solver):
 | --- | --- |
 | `predictors` | The predictors PyTree. |
 | `ts` | This experiment's time axis, shape `[T]`. `ts[0]` is where `y0` applies. |
-| `covariates` | This experiment's constant conditions, a dict of scalars or vectors. |
+| `covariates` | This experiment's conditions: scalars, vectors, and a [`Signal`](/guide/profiles-and-schedules#measured-inputs) for each measured input. |
 | `y0` | The full initial state, shape `[S]`. |
 | `solver` | The model's `SolverConfig`. |
 

@@ -109,6 +109,7 @@ if TYPE_CHECKING:
         ChannelObs,
         Dataset,
         Experiment,
+        Signal,
         describe_buckets,
         experiment_from_array,
         experiments_from_dataframe,
@@ -177,6 +178,7 @@ _EXPORTS: dict[str, str] = {
     # Data.
     "ChannelObs": "jaxhybridmodels.data",
     "Experiment": "jaxhybridmodels.data",
+    "Signal": "jaxhybridmodels.data",
     "Dataset": "jaxhybridmodels.data",
     "BucketPayload": "jaxhybridmodels.data",
     "make_experiment": "jaxhybridmodels.data",
@@ -257,6 +259,7 @@ __all__: list[str] = [
     "NeuralNPolynomial",
     "ChannelObs",
     "Experiment",
+    "Signal",
     "Dataset",
     "BucketPayload",
     "make_experiment",

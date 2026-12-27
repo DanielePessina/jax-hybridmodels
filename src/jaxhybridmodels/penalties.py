@@ -50,7 +50,7 @@ import jax.tree_util as jtu
 from jax.typing import ArrayLike
 from jaxtyping import Array
 
-from jaxhybridmodels.data import Dataset, row_horizons
+from jaxhybridmodels.data import Dataset, Signal, row_horizons
 
 if TYPE_CHECKING:
     from jaxhybridmodels.predictors import BoundedPredictor
@@ -349,9 +349,9 @@ def data_penalty_points(predictors: Any, dataset: Dataset) -> tuple[PenaltyPoint
     Call this once on the host before the training loop: the points depend
     only on the dataset and the leaf's static ``input_keys``.
 
-    Covariates must be scalar per experiment (constant in time, the v1
-    contract); a per-experiment covariate with extra dimensions has no
-    unambiguous column to feed an input key and raises.
+    A ``Signal`` is read at each cell's time. Covariates must be scalar; one
+    with extra dimensions has no unambiguous column to feed an input key and
+    raises.
     """
     leaves = _bounded_leaves(predictors)
     if not leaves:
@@ -367,18 +367,26 @@ def data_penalty_points(predictors: Any, dataset: Dataset) -> tuple[PenaltyPoint
         point_chunks: list[Array] = []
         horizon_chunks: list[Array] = []
         for bp in dataset.bucket_payloads:
-            vectors = jnp.stack([bp.covariates[key] for key in keys], axis=-1)
-            if vectors.ndim != 2:
-                raise ValueError(
-                    "penalty: covariates feeding a BoundedPredictor's penalty points "
-                    "must be scalar per experiment (constant in time); got shape "
-                    f"{vectors.shape} for input_keys {keys!r}"
-                )
+            columns = []
+            for key in keys:
+                value = bp.covariates[key]
+                if isinstance(value, Signal):
+                    column = jax.vmap(lambda signal, ts: signal(ts))(value, bp.ts)
+                else:
+                    column = value[:, None] if value.ndim == 1 else value[:, None, :]
+                if column.ndim != 2:
+                    raise ValueError(
+                        "penalty: covariates feeding a BoundedPredictor's penalty points "
+                        "must be one number per experiment, or per time for a Signal; got "
+                        f"shape {column.shape} for input key {key!r}"
+                    )
+                columns.append(jnp.broadcast_to(column, bp.ts.shape))
+            vectors = jnp.stack(columns, axis=-1)
             observed_rows = bp.mask.any(axis=-1)
             observed = jnp.argwhere(observed_rows)
             if observed.shape[0] == 0:
                 continue
-            point_chunks.append(vectors[observed[:, 0]])
+            point_chunks.append(vectors[observed[:, 0], observed[:, 1]])
             horizons = row_horizons(bp.ts, observed_rows)
             horizon_chunks.append(horizons[observed[:, 0], observed[:, 1]])
         if not point_chunks:

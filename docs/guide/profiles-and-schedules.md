@@ -4,10 +4,52 @@ A profile is a physical input that changes during one ODE solve. A
 schedule is a hyperparameter that changes smoothly over training. Both are
 pure JAX callables.
 
-## Time-varying inputs
+## Measured inputs
 
-Covariates are constant during an experiment. Store a changing quantity's
-parameters as covariates, build the profile inside `simulate_fn`, and
+A logged temperature or feed rate goes in an experiment's `covariates` as a
+[`Signal`](/api/data#signal): its times and its values.
+
+```python
+experiment = hm.make_experiment(
+    channels={"conc": hm.ChannelObs(ts=sample_times, values=conc)},
+    covariates={
+        "loading": 0.4,
+        "temperature": hm.Signal(log_times, log_temperatures),
+        "feed": hm.Signal([0.0, 2.0, 5.0], [0.0, 1.5, 0.0], kind="previous"),
+    },
+    y0=[1.0],
+    t0=0.0,
+)
+
+
+def vector_field(t, y, predictors, covariates):
+    rate = predictors["rate"](
+        {"temperature": covariates["temperature"](t), "conc": y[0]}
+    )
+    return covariates["feed"](t) - rate * y
+```
+
+`kind="linear"`, the default, joins the points with straight lines.
+`kind="previous"` holds each value until the next, which suits a set point or a
+valve. Outside its points a signal holds the nearest value, and `make_dataset` warns
+when that covers part of an experiment, because a wrong time unit looks the same.
+
+Experiments need the same signals, but each can have its own times and number of
+points. Values may be `[K, C]` for `C` quantities logged together.
+
+`HybridModel.from_vector_field` ends a solver step wherever a signal jumps or bends.
+In your own `simulate_fn`, pass `jump_ts=covariates["feed"].jump_ts` to
+`solver.diffeqsolve`. A log with thousands of points then costs thousands of steps,
+which can exceed `max_steps`. For a dense signal that is smooth compared with the
+dynamics, use `hm.Signal(..., stops=False)`: the solver then chooses its own steps
+and can miss a pulse shorter than one.
+
+Both table loaders take `signals=`: columns of a wide table, or channel names in a
+long one. `state_to_output` can read a signal too, as `covariates["temperature"](ts)`.
+
+## Inputs given by a formula
+
+Store the formula's parameters as covariates, build the profile inside `simulate_fn`, and
 evaluate it at the solver's time `t`.
 
 ```python
@@ -88,7 +130,8 @@ can call the same multiplier to ramp a penalty weight.
 | Quantity | Store it as | Evaluate it in |
 | --- | --- | --- |
 | Constant per-experiment condition | `Experiment.covariates` | `simulate_fn` |
-| Changing physical quantity | Profile parameters in covariates plus a profile factory | The vector field at time `t` |
+| Measured input that changes | A `Signal` in `Experiment.covariates` | The vector field at time `t` |
+| Input given by a formula | Profile parameters in covariates plus a profile factory | The vector field at time `t` |
 | Piecewise training strategy | `OptaxTrainingConfig(phases=...)` | `fit` |
 | Smooth learning rate | An optax schedule or `annealing_schedule` as `TrainingPhase.lr` | `fit` |
 | Other smooth hyperparameters | `annealing_schedule` | A custom loop |

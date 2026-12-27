@@ -45,12 +45,14 @@ Shape conventions (used throughout the package)
 
 from __future__ import annotations
 
+import warnings
 from bisect import bisect_left
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, NamedTuple, cast
+from typing import Any, Literal, NamedTuple, cast
 
 import equinox as eqx
+import jax
 import jax.numpy as jnp
 import jax.random as jr
 import numpy as np
@@ -139,6 +141,120 @@ class ChannelObs(eqx.Module):
         self.variance = var_arr
 
 
+class Signal(eqx.Module):
+    """A measured input that changes during an experiment, such as a logged temperature.
+
+    Goes in an experiment's ``covariates`` beside the constant ones, and is
+    read at a time: ``covariates["temperature"](t)``. Each experiment has its
+    own times and its own number of points. Before the first point and after
+    the last, the signal holds that point's value.
+
+    For an input described by a formula, such as a ramp, use
+    :mod:`jaxhybridmodels.profiles` with its parameters as covariates.
+
+    Parameters
+    ----------
+    ts
+        Times of the ``K`` points, strictly increasing.
+    values
+        ``[K]``, or ``[K, C]`` for ``C`` quantities logged together.
+    kind
+        ``"linear"`` joins the points with straight lines, for a sampled
+        quantity. ``"previous"`` holds each value until the next point, for a
+        set point or a feed switched at known times.
+    stops
+        Whether the solver ends a step at each point where the signal jumps or
+        bends (see :attr:`jump_ts`). Without it, an adaptive solver can step
+        over a short pulse unseen. A log with thousands of points then takes at
+        least as many steps, so turn it off for a dense signal that is smooth
+        compared with the dynamics.
+    """
+
+    ts: Float[Array, " K"]
+    values: Float[Array, "K ..."]
+    kind: Literal["linear", "previous"] = eqx.field(static=True)
+    stops: bool = eqx.field(static=True)
+
+    def __init__(
+        self,
+        ts: Any,
+        values: Any,
+        *,
+        kind: Literal["linear", "previous"] = "linear",
+        stops: bool = True,
+    ) -> None:
+        times, points = jnp.asarray(ts, dtype=float), jnp.asarray(values, dtype=float)
+        if times.ndim != 1 or points.ndim not in (1, 2) or points.shape[0] != times.shape[0]:
+            raise ValueError(
+                "Signal needs ts of shape [K] and values of shape [K] or [K, C]; got "
+                f"{times.shape} and {points.shape}"
+            )
+        if times.size == 0:
+            raise ValueError("Signal needs at least one point")
+        if not np.all(np.isfinite(times)) or not np.all(np.isfinite(points)):
+            raise ValueError("Signal ts and values must be finite; leave missing points out")
+        if np.any(np.diff(np.asarray(times)) <= 0):
+            raise ValueError(f"Signal ts must be strictly increasing in {times.dtype}")
+        if kind not in ("linear", "previous"):
+            raise ValueError(f"Signal kind must be 'linear' or 'previous'; got {kind!r}")
+        self.ts = times
+        self.values = points
+        self.kind = kind
+        self.stops = bool(stops)
+
+    def __call__(self, t: ArrayLike) -> Array:
+        """The signal at ``t``, a scalar or an array of times: ``[*t.shape, *C]``."""
+        t = jnp.asarray(t)
+        last = self.ts.shape[0] - 1
+        i = jnp.clip(jnp.searchsorted(self.ts, t, side="right") - 1, 0, last)
+        if self.kind == "previous":
+            return self.values[i]
+        after = jnp.minimum(i + 1, last)
+        gap = self.ts[after] - self.ts[i]
+        # The gap is 0 at the last point, and infinite before the padding.
+        inside = (gap > 0) & jnp.isfinite(gap)
+        fraction = jnp.where(inside, (t - self.ts[i]) / jnp.where(inside, gap, 1.0), 0.0)
+        fraction = jnp.clip(fraction, 0.0, 1.0)
+        if self.values.ndim == 2:
+            fraction = fraction[..., None]
+        return self.values[i] + fraction * (self.values[after] - self.values[i])
+
+    @property
+    def jump_ts(self) -> Array:
+        """Times for ``SolverConfig.diffeqsolve(jump_ts=)``, empty when ``stops`` is off.
+
+        One entry per point. A point where nothing changes, such as a repeated
+        set point, is ``inf``, which the solver ignores.
+        """
+        if not self.stops:
+            return jnp.zeros(0, dtype=self.ts.dtype)
+        flat = self.values.reshape(self.ts.shape[0], -1)
+        rise = jnp.diff(flat, axis=0)
+        edge = jnp.zeros((1, flat.shape[1]), dtype=flat.dtype)
+        if self.kind == "previous":
+            changes = jnp.concatenate([edge, rise])
+        else:
+            slope = jnp.concatenate([edge, rise / jnp.diff(self.ts)[:, None], edge])
+            changes = jnp.diff(slope, axis=0)
+        return jnp.where(jnp.any(changes != 0, axis=1), self.ts, jnp.inf)
+
+    def _padded(self, length: int) -> Signal:
+        """The same signal with ``length`` points, so that signals can be stacked.
+
+        The added points are at ``inf``: never reached, and ignored as jumps.
+        """
+        extra = length - self.ts.shape[0]
+        ts = jnp.concatenate([self.ts, jnp.full(extra, jnp.inf, dtype=self.ts.dtype)])
+        values = jnp.concatenate([self.values, jnp.repeat(self.values[-1:], extra, axis=0)])
+        return eqx.tree_at(lambda s: (s.ts, s.values), self, (ts, values))
+
+
+def signal_jumps(covariates: Mapping[str, Any]) -> Array:
+    """Every :class:`Signal`'s ``jump_ts``, joined, for one solve."""
+    jumps = [value.jump_ts for value in covariates.values() if isinstance(value, Signal)]
+    return jnp.concatenate(jumps) if jumps else jnp.zeros(0)
+
+
 class Experiment(eqx.Module):
     """One run of the physical system: its conditions, its starting state, its measurements.
 
@@ -149,9 +265,10 @@ class Experiment(eqx.Module):
 
     Attributes
     ----------
-    covariates : dict[str, Array]
+    covariates : dict[str, Array | Signal]
         Named scalar or rank-1 vector conditions of the run that do not
-        change with time, such as ``temperature_C`` or a feed composition.
+        change with time, such as ``temperature_C`` or a feed composition,
+        and a :class:`Signal` for each measured input that does.
         Every experiment passed to one ``make_dataset`` call must define the
         same keys and shapes.
     y0 : Float[Array, "S"]
@@ -172,7 +289,7 @@ class Experiment(eqx.Module):
         None means ``y0`` is the state at the first observation.
     """
 
-    covariates: dict[str, Array]
+    covariates: dict[str, Any]
     y0: Float[Array, " S"]
     channels: dict[str, ChannelObs]
     exp_id: str = eqx.field(static=True)
@@ -210,7 +327,9 @@ class BucketPayload(NamedTuple):
     covariates : dict[str, Array]
         Per-key covariate stacked across the bucket. Same keys as on
         ``Experiment.covariates``, with an ``N`` axis added; scalar values
-        have shape ``[N]`` and vectors have shape ``[N, K]``.
+        have shape ``[N]`` and vectors have shape ``[N, K]``. A ``Signal``
+        stays a ``Signal`` with an ``N`` axis on its arrays, padded to the
+        longest in the dataset.
     y0 : Float[Array, "N S"]
         Per-experiment full initial state, stacked.
     n_obs : Int[Array, ""]
@@ -226,7 +345,7 @@ class BucketPayload(NamedTuple):
     observed: Float[Array, "N T D"]
     variance: Float[Array, "N T D"]
     mask: Bool[Array, "N T D"]
-    covariates: dict[str, Array]
+    covariates: dict[str, Any]
     y0: Float[Array, "N S"]
     n_obs: Int[Array, ""]
 
@@ -331,7 +450,7 @@ goes through :func:`make_dataset` with the model's ``output_channel_names``.
 def make_experiment(
     *,
     channels: dict[str, ChannelObs],
-    covariates: dict[str, float | Array] | None = None,
+    covariates: Mapping[str, Any] | None = None,
     exp_id: str = "",
     t0: float | None = None,
     y0: Any = None,
@@ -357,7 +476,8 @@ def make_experiment(
     covariates
         Scalar or rank-1 vector run conditions, constant in time. Values are
         converted to JAX arrays; a given key must have one consistent shape
-        across a dataset. Omit when the model takes no run conditions.
+        across a dataset. A :class:`Signal` holds an input measured over
+        time. Omit when the model takes no run conditions.
     y0_fn
         Hook ``(covariates, channels) -> [S]`` building the full initial
         state, where ``S`` is the state dimension the user's ``simulate_fn``
@@ -372,8 +492,11 @@ def make_experiment(
     y0
         Direct initial state, as an alternative to y0_fn. Supply exactly one.
     """
-    cov_arr: dict[str, Array] = {}
+    cov_arr: dict[str, Any] = {}
     for key, value in (covariates or {}).items():
+        if isinstance(value, Signal):
+            cov_arr[key] = value
+            continue
         array = jnp.asarray(value)
         if array.ndim not in (0, 1):
             raise ValueError(
@@ -399,7 +522,7 @@ def experiment_from_array(
     values: Any,
     channel_names: Sequence[str],
     variance: Any = 1.0,
-    covariates: dict[str, float | Array] | None = None,
+    covariates: Mapping[str, Any] | None = None,
     exp_id: str = "",
     t0: float | None = None,
     y0: Any = None,
@@ -484,6 +607,8 @@ def experiments_from_dataframe(
     experiment: str,
     channels: Sequence[str] | Mapping[str, str],
     covariates: Sequence[str] | Mapping[str, str] = (),
+    signals: Sequence[str] | Mapping[str, str] = (),
+    signal_kind: Literal["linear", "previous"] = "linear",
     variance: float | Mapping[str, str | float] | None = None,
     t0: float | str | None = None,
     y0: Any = None,
@@ -515,6 +640,11 @@ def experiments_from_dataframe(
     covariates
         Covariate columns, in the same two forms. Each must be constant
         within a run.
+    signals, signal_kind
+        Columns of inputs that change within a run, in the same two forms.
+        Each becomes a :class:`Signal` of that ``kind`` among the covariates,
+        from the rows where it is not ``NaN``. A row may hold a signal and no
+        channel.
     variance
         None for unit variance, one number for every cell, or a mapping
         ``{channel: column or number}``. Channels missing from the mapping
@@ -542,7 +672,8 @@ def experiments_from_dataframe(
         )
     """
     channel_cols = _column_map(channels)
-    covariate_cols = _column_map(covariates)
+    covariate_cols, signal_cols = _column_map(covariates), _column_map(signals)
+    _check_signal_names(signal_cols, covariate_cols)
     variance_spec: dict[str, str | float]
     if variance is None:
         variance_spec = {}
@@ -556,6 +687,7 @@ def experiments_from_dataframe(
             f"variance names unknown channels {unknown}; channels are {list(channel_cols)}"
         )
     needed = [time, experiment, *channel_cols.values(), *covariate_cols.values()]
+    needed += signal_cols.values()
     needed += [v for v in variance_spec.values() if isinstance(v, str)]
     if isinstance(t0, str):
         needed.append(t0)
@@ -574,13 +706,20 @@ def experiments_from_dataframe(
         # ``values[0]`` gets each channel's earliest measurement.
         group = unsorted.sort_values(time, kind="stable")
         variances = [channel_variance(group, name) for name in channel_cols]
+        options = _run_options(group, exp_id, covariate_cols, t0, y0, y0_fn)
+        times = group[time].to_numpy(dtype=float)
+        for name, column in signal_cols.items():
+            logged = group[column].to_numpy(dtype=float)
+            options["covariates"][name] = _logged_signal(
+                times, logged, signal_kind, f"Experiment {exp_id!r}, signal {name!r}"
+            )
         out.append(
             experiment_from_array(
                 ts=group[time].to_numpy(dtype=float),
                 values=group[list(channel_cols.values())].to_numpy(dtype=float),
                 channel_names=tuple(channel_cols),
                 variance=np.stack(variances, axis=1),
-                **_run_options(group, exp_id, covariate_cols, t0, y0, y0_fn),
+                **options,
             )
         )
     return out
@@ -595,6 +734,8 @@ def experiments_from_long_dataframe(
     value: str,
     variance: float | str | None = None,
     covariates: Sequence[str] | Mapping[str, str] = (),
+    signals: Sequence[str] = (),
+    signal_kind: Literal["linear", "previous"] = "linear",
     t0: float | str | None = None,
     y0: Any = None,
     y0_fn: Callable[[dict[str, Array], dict[str, ChannelObs]], Array] | None = None,
@@ -617,6 +758,10 @@ def experiments_from_long_dataframe(
         (experiment, channel, time).
     variance
         None for unit variance, one number for every cell, or a column.
+    signals, signal_kind
+        Names in the ``channel`` column that are inputs, not measurements to
+        fit. Each becomes a :class:`Signal` of that ``kind`` among the
+        covariates, and every run needs it.
     covariates, t0, y0, y0_fn
         As for :func:`experiments_from_dataframe`.
 
@@ -647,7 +792,13 @@ def experiments_from_long_dataframe(
         if gaps:
             raise ValueError(f"Column {column!r} has {gaps} missing value(s); every row needs one")
 
-    names = [str(name) for name in df[channel].unique()]
+    signal_names = _column_map(signals)
+    _check_signal_names(signal_names, covariate_cols)
+    present = [str(name) for name in df[channel].unique()]
+    unknown = sorted(set(signal_names) - set(present))
+    if unknown:
+        raise ValueError(f"signals names {unknown}, which column {channel!r} does not hold")
+    names = [name for name in present if name not in signal_names]
     out = []
     for key, group in df.groupby(experiment, sort=False):
         exp_id = str(key)
@@ -671,12 +822,37 @@ def experiments_from_long_dataframe(
                 )
             except ValueError as exc:
                 raise ValueError(f"Experiment {exp_id!r}, channel {name!r}: {exc}") from exc
-        out.append(
-            make_experiment(
-                channels=channels, **_run_options(group, exp_id, covariate_cols, t0, y0, y0_fn)
+        options = _run_options(group, exp_id, covariate_cols, t0, y0, y0_fn)
+        for name in signal_names:
+            rows = group[group[channel].astype(str) == name].sort_values(time, kind="stable")
+            options["covariates"][name] = _logged_signal(
+                rows[time].to_numpy(dtype=float),
+                rows[value].to_numpy(dtype=float),
+                signal_kind,
+                f"Experiment {exp_id!r}, signal {name!r}",
             )
-        )
+        out.append(make_experiment(channels=channels, **options))
     return out
+
+
+def _check_signal_names(signals: Mapping[str, str], covariates: Mapping[str, str]) -> None:
+    both = sorted(signals.keys() & covariates.keys())
+    if both:
+        raise ValueError(f"{both} are named in both covariates and signals")
+
+
+def _logged_signal(
+    ts: np.ndarray[Any, Any],
+    values: np.ndarray[Any, Any],
+    kind: Literal["linear", "previous"],
+    where: str,
+) -> Signal:
+    """A signal from one run's rows, leaving out those where it was not logged."""
+    logged = ~np.isnan(values)
+    try:
+        return Signal(ts[logged], values[logged], kind=kind)
+    except ValueError as exc:
+        raise ValueError(f"{where}: {exc}") from exc
 
 
 def _check_table(df: Any, experiment: str, needed: Sequence[str]) -> None:
@@ -906,6 +1082,52 @@ def _named_experiments(experiments: Sequence[Experiment]) -> tuple[Experiment, .
     return named
 
 
+def _covariate_form(value: Any) -> Any:
+    """What must agree between experiments: an array's shape, or a signal's kind and width."""
+    if isinstance(value, Signal):
+        return f"Signal(kind={value.kind!r}, stops={value.stops}, C={value.values.shape[1:]})"
+    return tuple(jnp.asarray(value).shape)
+
+
+def _stack_covariate(values: Sequence[Any], length: int) -> Any:
+    """One covariate over a bucket's experiments, signals padded to ``length`` points."""
+    if isinstance(values[0], Signal):
+        padded = [signal._padded(length) for signal in values]
+        return jax.tree.map(lambda *leaves: jnp.stack(leaves), *padded)
+    return jnp.stack([jnp.asarray(value) for value in values], axis=0)
+
+
+def _warn_on_short_signals(
+    experiments: Sequence[Experiment], arrays: Sequence[_ExperimentArrays]
+) -> None:
+    """Warn when a signal is held constant over part of an experiment.
+
+    Harmless for a log that stops a moment early, but it is also what a signal
+    in the wrong time unit looks like. A ``"previous"`` signal is meant to hold
+    its last value, so only its start is checked.
+    """
+    short = []
+    for exp, own in zip(experiments, arrays, strict=True):
+        start, end = float(own.ts[0]), float(own.ts[-1])
+        for name, value in exp.covariates.items():
+            if not isinstance(value, Signal):
+                continue
+            first, last = float(value.ts[0]), float(value.ts[-1])
+            if first > start or (value.kind == "linear" and last < end):
+                short.append(
+                    f"{name!r} of {exp.exp_id!r} covers {first:g} to {last:g}, and the "
+                    f"experiment runs from {start:g} to {end:g}"
+                )
+    if short:
+        more = f" ({len(short) - 1} more)" if len(short) > 1 else ""
+        warnings.warn(
+            f"make_dataset: signal {short[0]}{more}. Outside its points a signal holds the "
+            "nearest value. Check the time units if this is unexpected.",
+            UserWarning,
+            stacklevel=3,
+        )
+
+
 def _validate_experiments(
     experiments: Sequence[Experiment],
     output_channel_names: tuple[str, ...],
@@ -922,7 +1144,7 @@ def _validate_experiments(
     ``jnp.stack``, with nothing to say which experiment caused it.
     """
     cov_keys = tuple(sorted(experiments[0].covariates.keys()))
-    cov_shapes = {key: tuple(jnp.asarray(experiments[0].covariates[key]).shape) for key in cov_keys}
+    cov_shapes = {key: _covariate_form(experiments[0].covariates[key]) for key in cov_keys}
     for exp in experiments:
         exp_keys = tuple(sorted(exp.covariates.keys()))
         if exp_keys != cov_keys:
@@ -931,7 +1153,7 @@ def _validate_experiments(
                 f"{list(exp_keys)}, expected {list(cov_keys)}"
             )
         for key in cov_keys:
-            shape = tuple(jnp.asarray(exp.covariates[key]).shape)
+            shape = _covariate_form(exp.covariates[key])
             if shape != cov_shapes[key]:
                 raise ValueError(
                     f"Inconsistent covariate shape for {key!r}: experiment "
@@ -1032,6 +1254,7 @@ def _pad_to_length(arrays: _ExperimentArrays, target: int, exp_id: str) -> _Expe
 def _stack_bucket(
     items: list[tuple[_ExperimentArrays, Experiment]],
     cov_keys: tuple[str, ...],
+    signal_lengths: Mapping[str, int],
 ) -> BucketPayload:
     """Stack same-``T`` experiments along a new leading ``N`` axis.
 
@@ -1048,7 +1271,9 @@ def _stack_bucket(
         variance=jnp.stack([a.variance for a in arrays], axis=0),
         mask=mask,
         covariates={
-            k: jnp.stack([jnp.asarray(exp.covariates[k]) for exp in experiments], axis=0)
+            k: _stack_covariate(
+                [exp.covariates[k] for exp in experiments], signal_lengths.get(k, 0)
+            )
             for k in cov_keys
         },
         y0=jnp.stack([exp.y0 for exp in experiments], axis=0),
@@ -1152,6 +1377,13 @@ def make_dataset(
                 f"Experiment {exp.exp_id!r} has no timestamps across the requested channels"
             )
         per_experiment.append(arrays)
+    _warn_on_short_signals(experiments, per_experiment)
+    # One length per signal across the dataset, so buckets differ only in T.
+    signal_lengths = {
+        key: max(exp.covariates[key].ts.shape[0] for exp in experiments)
+        for key in cov_keys
+        if isinstance(experiments[0].covariates[key], Signal)
+    }
 
     lengths = [arrays.ts.shape[0] for arrays in per_experiment]
     # One row spans no time, so there is nothing to pad into.
@@ -1171,7 +1403,7 @@ def make_dataset(
     # Ascending T, so bucket order is a deterministic function of the data
     # rather than of dict insertion order.
     ordered = sorted(by_len)
-    bucket_payloads = tuple(_stack_bucket(by_len[T], cov_keys) for T in ordered)
+    bucket_payloads = tuple(_stack_bucket(by_len[T], cov_keys, signal_lengths) for T in ordered)
     index_of = {T: i for i, T in enumerate(ordered)}
 
     return Dataset(
