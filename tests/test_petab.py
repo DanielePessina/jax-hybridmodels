@@ -28,6 +28,7 @@ from jaxhybridmodels.petab import (  # noqa: E402
     _FUNCTIONS,
     GraphNetwork,
     UnsupportedPetabError,
+    _read_network,
     load_petab,
 )
 
@@ -319,6 +320,23 @@ def test_fit_moves_only_what_the_problem_estimates(problem, tmp_path):
     hm.save(tmp_path / "run", result)
     loaded = hm.load(tmp_path / "run", like=problem.model).model
     assert problem.log_likelihood(loaded) == problem.log_likelihood(result.model)
+
+
+def test_a_fresh_start_scales_a_network_to_its_width():
+    spec = _network((4, 400, 1))
+    arrays = {
+        "layer1": {"weight": np.zeros((400, 4)), "bias": np.zeros(400)},
+        "layer2": {"weight": np.zeros((1, 400)), "bias": np.zeros(1)},
+    }
+    network = _read_network(spec, arrays)
+    fresh = hm.reinitialize_pytree({"net": network}, key=jr.key(0))["net"]
+    assert fresh.graph == network.graph
+    # Uniform within 1 / sqrt(inputs), where a standard normal would saturate the layer.
+    for name, n_in in (("layer1", 4), ("layer2", 400)):
+        weight = np.asarray(fresh.layers[name].weight)
+        assert weight.shape == network.layers[name].weight.shape
+        assert np.abs(weight).max() <= n_in**-0.5
+        assert weight.std() == pytest.approx((3 * n_in) ** -0.5, rel=0.1)
 
 
 def test_a_network_can_be_replaced(problem):
