@@ -60,6 +60,7 @@ PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "ChannelObs",
             "Experiment",
+            "Signal",
             "make_experiment",
             "experiment_from_array",
             "experiments_from_dataframe",
