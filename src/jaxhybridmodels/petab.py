@@ -44,6 +44,7 @@ import diffrax
 import equinox as eqx
 import jax
 import jax.numpy as jnp
+import jax.random as jr
 import jax.tree_util as jtu
 import numpy as np
 from jaxtyping import Array
@@ -137,6 +138,26 @@ class GraphNetwork(Predictor):
             else:
                 values[node.name] = _FUNCTIONS[node.target](*args, **dict(node.kwargs))
         raise ValueError("The network's forward list has no output")
+
+    def reinitialized(self, *, key: Array) -> GraphNetwork:
+        """The same network with every layer drawn afresh, as restarts and ensembles need.
+
+        Uses Equinox's own draw for a ``Linear``, uniform within ``1 / sqrt(in_features)``,
+        which is also PyTorch's. It scales with the width, so a wide layer does not start
+        saturated.
+        """
+        keys = jr.split(key, len(self.layers))
+        layers = {
+            name: eqx.nn.Linear(
+                layer.in_features,
+                layer.out_features,
+                use_bias=layer.use_bias,
+                dtype=layer.weight.dtype,
+                key=layer_key,
+            )
+            for (name, layer), layer_key in zip(self.layers.items(), keys, strict=True)
+        }
+        return eqx.tree_at(lambda network: network.layers, self, layers)
 
 
 @dataclass(frozen=True)
