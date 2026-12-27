@@ -1,0 +1,9 @@
+problem,plan,steps,seed,start,train_llh,held_out_llh,stop
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,0,-92.23093328764098,-38.72435808852792,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,1,-96.67343955612778,-41.756301867471066,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,2,-97.21817544458366,-105.41764158386928,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,3,-99.15034634087019,-61.583235980530574,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,4,-102.49996550068502,-33.71828817695484,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,5,-108.3422327375306,-278.4809948555493,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,6,-109.92617949888371,-36.60945293468341,budget_exhausted
+Philipps_NPJSystBiolAppl2025,horizon,4000,0,7,-168.71555502223862,-298.2982864430603,budget_exhausted

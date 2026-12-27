@@ -4,6 +4,8 @@
 
 ### Added
 
+- `benchmarks/petab_sciml.py` trains the three published PEtab SciML problems from random
+  starts, and the PEtab guide reports the results.
 - `InferenceProblem.rank_experiments` ranks experiments not yet run by the information
   each would add about every value, some of them, or a derived quantity, and picks a set
   to run together. `ExperimentRanking.after` gives the Fisher result to expect from them.
