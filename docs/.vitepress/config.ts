@@ -36,6 +36,7 @@ export default defineConfig({
         { text: 'Uncertainty', link: '/guide/uncertainty' },
         { text: 'Saving and loading', link: '/guide/serialization' },
         { text: 'PEtab SciML', link: '/guide/petab' },
+        { text: 'Other packages', link: '/guide/other-packages' },
         { text: 'Troubleshooting', link: '/guide/troubleshooting' },
         { text: 'Recommendations', link: '/guide/recommendations' },
       ],

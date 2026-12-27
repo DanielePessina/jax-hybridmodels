@@ -48,7 +48,7 @@ unchanged.
 | `solver` |  | Integration settings, default ``SolverConfig()``. |
 | `initial_state_fn` |  | Optional pure ``(y0, predictors, covariates) -> y0``. It replaces the data's ``y0`` at the start of every experiment, so an unmeasured initial state can be a ``Parameter`` or a network of the conditions. Must return the full state, in ``y0``'s shape. Use this and not ``simulate_fn``, which multiple shooting also calls from the middle of a trajectory. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L82)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L121)</small>
 
 <a id="hybridmodelfit"></a>
 
@@ -107,7 +107,7 @@ Same as ``train_with_optax(model, ...)`` or
 ``train_with_evosax(model, ...)`` in `jaxhybridmodels.training`,
 picked by the type of ``config``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L322)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L361)</small>
 
 <a id="hybridmodelfit_ensemble"></a>
 
@@ -173,7 +173,7 @@ A seed whose warm-up or first step fails is dropped, so fewer than
 ``stop_reason`` ``"diverged"``. Optax only. The list goes straight
 into [`predict_ensemble`](/api/prediction#predict_ensemble).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L390)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L429)</small>
 
 <a id="hybridmodelnamed_values"></a>
 
@@ -196,7 +196,7 @@ values sit near them.
     result.model.named_values()
     # {"omega": 0.9997, "damping": 0.1}
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L296)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L335)</small>
 
 <a id="hybridmodelpredict"></a>
 
@@ -227,7 +227,7 @@ still integrates from its own start, so ``y0`` stays in place.
 ``data`` may be a ``Dataset`` from ``make_dataset`` or a sequence of
 experiments.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L469)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L508)</small>
 
 <a id="hybridmodelsimulate"></a>
 
@@ -264,7 +264,59 @@ must be finite, strictly increasing, and not before ``t0``. When
 ``t0`` precedes ``ts[0]`` it is integrated from but left out of the
 returned times and outputs.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L495)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L609)</small>
+
+<a id="hybridmodelsweep"></a>
+
+#### `HybridModel.sweep()`
+
+```python
+sweep(
+    self,
+    values: 'Mapping[str, Any]',
+    experiment: 'Experiment | None' = None,
+    *,
+    ts: 'Any' = None,
+    n_points: 'int | None' = None,
+    y0: 'Any' = None,
+    covariates: 'Mapping[str, Any] | None' = None,
+    t0: 'float | None' = None,
+    batch_size: 'int | None' = None,
+) -> Array
+```
+
+Simulate many variants of one set of conditions, ``[n, T, D]``.
+
+The function that sensitivity analysis, experiment design and
+black-box optimisation ask for: ``n`` rows of inputs to ``n`` rows of
+outputs, compiled and run together.
+
+**Parameters**
+
+| Parameter | Type | Description |
+| --- | --- | --- |
+| `values` |  | What varies, by name, each with a leading axis of length ``n``. A name is the dotted path of a ``Parameter`` or ``Constant``, as in `named_values`, or a covariate. Everything is in physical units. A ``Parameter``'s bounds are not enforced here. |
+| `experiment, ts, n_points, y0, covariates, t0` |  | The conditions that every run shares, as for `simulate`. A swept covariate replaces the one given here. |
+| `batch_size` |  | How many runs to solve at once. ``None`` solves all ``n`` together, which is fastest and needs the most memory. |
+
+**Returns**
+
+| Item | Type | Description |
+| --- | --- | --- |
+| `Array` |  | Outputs in ``output_channel_names`` order. A run whose solve fails does not raise: it is ``nan`` from the failure on, with a warning. A ``simulate_fn`` that calls ``diffrax.diffeqsolve`` itself must pass ``throw=solver.throw`` for this. |
+
+**Examples**
+
+::
+
+    design = jaxgsa.sobol.sample(problem, n_samples=1024)
+    outputs = model.sweep(
+        {"rate": design.samples[:, 0], "temperature": design.samples[:, 1]},
+        experiment,
+    )
+    jaxgsa.sobol.analyze(design, outputs)
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L663)</small>
 
 <a id="hybridmodelwith_predictors"></a>
 
@@ -279,7 +331,7 @@ This model with its predictors replaced, for the end of a custom loop.
 ``predictors`` must have the same structure as ``self.predictors``.
 Everything else about the model stays the same.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L184)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L223)</small>
 
 ---
 

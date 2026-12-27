@@ -11,8 +11,9 @@ model and the same keywords.
 from __future__ import annotations
 
 import math
+import warnings
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import diffrax
@@ -21,6 +22,7 @@ import jax
 import jax.numpy as jnp
 import jax.tree_util as jtu
 import numpy as np
+from jax.core import Tracer
 from jaxtyping import Array
 
 from jaxhybridmodels._hooks import InitialStateSimulation, observe
@@ -49,6 +51,44 @@ from jaxhybridmodels.trainable import (
 )
 from jaxhybridmodels.training.evosax import EvosaxTrainingConfig, train_with_evosax
 from jaxhybridmodels.training.optax import OptaxTrainingConfig, _fit_ensemble, train_with_optax
+
+
+def _is_value(node: Any) -> bool:
+    return isinstance(node, Parameter | Constant)
+
+
+@eqx.filter_jit
+def _sweep(
+    predictors: tuple[list[Any], Any],
+    predictor_rows: dict[int, Array],
+    covariate_rows: dict[str, Array],
+    covariates: dict[str, Any],
+    grid: Array,
+    y0: Array,
+    *,
+    skip: int,
+    simulate_fn: Callable[..., Any],
+    state_to_output: Callable[..., Array],
+    solver: SolverConfig,
+    batch_size: int | None,
+) -> Array:
+    """One solve per row. ``predictors`` comes flattened, with values and not latents replaced."""
+    leaves, structure = predictors
+
+    def one(rows: tuple[dict[int, Array], dict[str, Array]]) -> Array:
+        own, conditions = rows
+        # A Constant reads the same as a Parameter, and holds a value on its bound.
+        swapped = [Constant(own[i]) if i in own else leaf for i, leaf in enumerate(leaves)]
+        tree = jtu.tree_unflatten(structure, swapped)
+        cov = {**covariates, **conditions}
+        state = simulation_state(simulate_fn(tree, grid, cov, y0, solver))[skip:]
+        output = observe(state_to_output, state, predictors=tree, covariates=cov, ts=grid[skip:])
+        return jnp.where(jnp.isfinite(output), output, jnp.nan)
+
+    rows = (predictor_rows, covariate_rows)
+    if batch_size is None:
+        return jax.vmap(one)(rows)
+    return jax.lax.map(one, rows, batch_size=batch_size)
 
 
 @dataclass(frozen=True)
@@ -492,6 +532,81 @@ class HybridModel(eqx.Module):
         grid = _check_grid_args(ts, n_points, "predict")
         return _predict(self, dataset, ts=grid, n_points=n_points, caller="predict")
 
+    def _conditions(
+        self,
+        caller: str,
+        experiment: Experiment | None,
+        *,
+        ts: Any,
+        n_points: int | None,
+        y0: Any,
+        covariates: Mapping[str, Any] | None,
+        t0: float | None,
+    ) -> tuple[Array, Array, dict[str, Any], Array]:
+        """Check one set of conditions: requested times, times to solve on, covariates and y0.
+
+        The times to solve on have one more entry in front when ``t0`` comes
+        before the first requested time.
+        """
+        _check_grid_args(ts, n_points, caller)
+        if n_points is not None and experiment is None:
+            raise ValueError(
+                f"{caller}: n_points= needs experiment= for its time span; pass ts= instead"
+            )
+        if experiment is not None:
+            if y0 is not None or covariates is not None or t0 is not None:
+                raise ValueError(
+                    f"{caller}: experiment= supplies y0, covariates and t0; do not pass them too"
+                )
+            # The model's own channels, as predict and make_dataset use, so y0
+            # sits at the same time on every path.
+            absent = [name for name in self.output_channel_names if name not in experiment.channels]
+            if absent:
+                raise ValueError(
+                    f"{caller}: experiment {experiment.exp_id!r} has no channel {absent}; it "
+                    f"needs every channel the model outputs, {list(self.output_channel_names)}"
+                )
+            measured = _per_experiment_arrays(experiment, self.output_channel_names).ts
+            if ts is None:
+                ts = measured
+            # y0 belongs to the experiment's own start: t0 when set, else its
+            # first observation time. The measured axis already holds t0, in
+            # the axis's own precision, so a float32 rounding of t0 cannot put
+            # the start after the first time. Pin it so a caller's ts cannot
+            # move it.
+            start_time = float(measured[0])
+            if n_points is not None:
+                ts = jnp.linspace(start_time, measured[-1], n_points, dtype=measured.dtype)
+            y0, covariates, t0 = experiment.y0, experiment.covariates, start_time
+        if ts is None or y0 is None:
+            raise ValueError(f"{caller}: pass experiment=, or both ts= and y0=")
+
+        times = jnp.asarray(ts, dtype=jnp.result_type(jnp.asarray(ts).dtype, float))
+        values = np.asarray(times)
+        if values.ndim != 1 or not values.size or not np.isfinite(values).all():
+            raise ValueError(
+                f"{caller}: ts must be a nonempty finite rank-1 array; got {values.shape}"
+            )
+        if np.any(np.diff(values) <= 0):
+            raise ValueError(f"{caller}: ts must be strictly increasing")
+        start = float(values[0]) if t0 is None else float(t0)
+        if not math.isfinite(start) or start > float(values[0]):
+            raise ValueError(
+                f"{caller}: t0 must be finite and at or before the first requested time"
+            )
+        initial = jnp.asarray(y0, dtype=jnp.result_type(jnp.asarray(y0).dtype, float))
+        if initial.ndim != 1 or not bool(jnp.all(jnp.isfinite(initial))):
+            raise ValueError(
+                f"{caller}: y0 must be a finite rank-1 array; got shape {initial.shape}"
+            )
+        offset = int(start < float(values[0]))
+        grid = jnp.concatenate((jnp.asarray([start], times.dtype), times)) if offset else times
+        cov = {
+            name: value if isinstance(value, Signal) else jnp.asarray(value)
+            for name, value in (covariates or {}).items()
+        }
+        return times, grid, cov, initial
+
     def simulate(
         self,
         experiment: Experiment | None = None,
@@ -520,63 +635,10 @@ class HybridModel(eqx.Module):
         ``t0`` precedes ``ts[0]`` it is integrated from but left out of the
         returned times and outputs.
         """
-        _check_grid_args(ts, n_points, "simulate")
-        if n_points is not None and experiment is None:
-            raise ValueError(
-                "simulate: n_points= needs experiment= for its time span; pass ts= instead"
-            )
-        if experiment is not None:
-            if y0 is not None or covariates is not None or t0 is not None:
-                raise ValueError(
-                    "simulate: experiment= supplies y0, covariates and t0; do not pass them too"
-                )
-            # The model's own channels, as predict and make_dataset use, so y0
-            # sits at the same time on every path.
-            absent = [name for name in self.output_channel_names if name not in experiment.channels]
-            if absent:
-                raise ValueError(
-                    f"simulate: experiment {experiment.exp_id!r} has no channel {absent}; it "
-                    f"needs every channel the model outputs, {list(self.output_channel_names)}"
-                )
-            measured = _per_experiment_arrays(experiment, self.output_channel_names).ts
-            if ts is None:
-                ts = measured
-            # y0 belongs to the experiment's own start: t0 when set, else its
-            # first observation time. The measured axis already holds t0, in
-            # the axis's own precision, so a float32 rounding of t0 cannot put
-            # the start after the first time. Pin it so a caller's ts cannot
-            # move it.
-            start_time = float(measured[0])
-            if n_points is not None:
-                ts = jnp.linspace(start_time, measured[-1], n_points, dtype=measured.dtype)
-            y0, covariates, t0 = experiment.y0, experiment.covariates, start_time
-        if ts is None or y0 is None:
-            raise ValueError("simulate: pass experiment=, or both ts= and y0=")
-
-        times = jnp.asarray(ts, dtype=jnp.result_type(jnp.asarray(ts).dtype, float))
-        values = np.asarray(times)
-        if values.ndim != 1 or not values.size or not np.isfinite(values).all():
-            raise ValueError(
-                f"simulate: ts must be a nonempty finite rank-1 array; got {values.shape}"
-            )
-        if np.any(np.diff(values) <= 0):
-            raise ValueError("simulate: ts must be strictly increasing")
-        start = float(values[0]) if t0 is None else float(t0)
-        if not math.isfinite(start) or start > float(values[0]):
-            raise ValueError(
-                "simulate: t0 must be finite and at or before the first requested time"
-            )
-        initial = jnp.asarray(y0, dtype=jnp.result_type(jnp.asarray(y0).dtype, float))
-        if initial.ndim != 1 or not bool(jnp.all(jnp.isfinite(initial))):
-            raise ValueError(
-                f"simulate: y0 must be a finite rank-1 array; got shape {initial.shape}"
-            )
-        offset = int(start < float(values[0]))
-        grid = jnp.concatenate((jnp.asarray([start], times.dtype), times)) if offset else times
-        cov = {
-            name: value if isinstance(value, Signal) else jnp.asarray(value)
-            for name, value in (covariates or {}).items()
-        }
+        times, grid, cov, initial = self._conditions(
+            "simulate", experiment, ts=ts, n_points=n_points, y0=y0, covariates=covariates, t0=t0
+        )
+        offset = grid.shape[0] - times.shape[0]
         with _note_user_code("simulate", self.predictors, cov, initial.shape):
             state = simulation_state(
                 self.simulate_fn(self.predictors, grid, cov, initial, self.solver)
@@ -598,3 +660,115 @@ class HybridModel(eqx.Module):
             outputs=dict(zip(self.output_channel_names, output.T, strict=True)),
             state=state,
         )
+
+    def sweep(
+        self,
+        values: Mapping[str, Any],
+        experiment: Experiment | None = None,
+        *,
+        ts: Any = None,
+        n_points: int | None = None,
+        y0: Any = None,
+        covariates: Mapping[str, Any] | None = None,
+        t0: float | None = None,
+        batch_size: int | None = None,
+    ) -> Array:
+        """Simulate many variants of one set of conditions, ``[n, T, D]``.
+
+        The function that sensitivity analysis, experiment design and
+        black-box optimisation ask for: ``n`` rows of inputs to ``n`` rows of
+        outputs, compiled and run together.
+
+        Parameters
+        ----------
+        values
+            What varies, by name, each with a leading axis of length ``n``. A
+            name is the dotted path of a ``Parameter`` or ``Constant``, as in
+            :meth:`named_values`, or a covariate. Everything is in physical
+            units. A ``Parameter``'s bounds are not enforced here.
+        experiment, ts, n_points, y0, covariates, t0
+            The conditions that every run shares, as for :meth:`simulate`. A
+            swept covariate replaces the one given here.
+        batch_size
+            How many runs to solve at once. ``None`` solves all ``n`` together,
+            which is fastest and needs the most memory.
+
+        Returns
+        -------
+        Array
+            Outputs in ``output_channel_names`` order. A run whose solve fails
+            does not raise: it is ``nan`` from the failure on, with a warning. A
+            ``simulate_fn`` that calls ``diffrax.diffeqsolve`` itself must pass
+            ``throw=solver.throw`` for this.
+
+        Examples
+        --------
+        ::
+
+            design = jaxgsa.sobol.sample(problem, n_samples=1024)
+            outputs = model.sweep(
+                {"rate": design.samples[:, 0], "temperature": design.samples[:, 1]},
+                experiment,
+            )
+            jaxgsa.sobol.analyze(design, outputs)
+        """
+        if experiment is not None and covariates is not None:
+            raise ValueError("sweep: experiment= supplies covariates; do not pass them too")
+        times, grid, cov, initial = self._conditions(
+            "sweep", experiment, ts=ts, n_points=n_points, y0=y0, covariates=covariates, t0=t0
+        )
+        leaves, structure = jtu.tree_flatten_with_path(self.predictors, is_leaf=_is_value)
+        paths = {
+            _path_to_dotted(path): i for i, (path, leaf) in enumerate(leaves) if _is_value(leaf)
+        }
+        base: dict[str, Any] = {name: leaves[i][1].value for name, i in paths.items()}
+        both = sorted(paths.keys() & cov.keys() & values.keys())
+        if both:
+            raise ValueError(f"sweep: {both} name both a predictor and a covariate")
+        base = {**cov, **base}
+        rows = {name: jnp.asarray(value, dtype=float) for name, value in values.items()}
+        if not rows:
+            raise ValueError("sweep: values is empty; name at least one input")
+        lengths = set()
+        for name, value in rows.items():
+            if name not in base:
+                raise ValueError(
+                    f"sweep: no Parameter, Constant or covariate {name!r}; choose from "
+                    f"{sorted(base)}"
+                )
+            shape = getattr(base[name], "shape", None)
+            if shape is None:
+                raise ValueError(f"sweep: {name!r} is not a number or an array")
+            if value.ndim == 0 or value.shape[1:] != shape:
+                raise ValueError(
+                    f"sweep: {name!r} needs shape [n, *{shape}], one entry per run; "
+                    f"got {value.shape}"
+                )
+            lengths.add(value.shape[0])
+        if len(lengths) != 1:
+            raise ValueError(f"sweep: every input needs the same number of runs; got {lengths}")
+
+        outputs = _sweep(
+            ([leaf for _, leaf in leaves], structure),
+            {paths[name]: value for name, value in rows.items() if name in paths},
+            {name: value for name, value in rows.items() if name not in paths},
+            cov,
+            grid,
+            initial,
+            skip=grid.shape[0] - times.shape[0],
+            simulate_fn=self.simulate_fn,
+            state_to_output=self.state_to_output,
+            solver=replace(self.solver, throw=False),
+            batch_size=batch_size,
+        )
+        self._check_output_shape(outputs.shape[1:], (times.shape[0],), "sweep")
+        if not isinstance(outputs, Tracer):
+            failed = int(jnp.isnan(outputs).any(axis=(1, 2)).sum())
+            if failed:
+                warnings.warn(
+                    f"sweep: {failed} of {outputs.shape[0]} runs have non-finite outputs, "
+                    "given as nan",
+                    UserWarning,
+                    stacklevel=2,
+                )
+        return outputs
