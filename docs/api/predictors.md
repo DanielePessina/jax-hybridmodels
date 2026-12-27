@@ -642,22 +642,19 @@ KANPredictor(
 
 Kolmogorov-Arnold network ``Float[Array, "in_size"] -> Float[Array, "out_size"]``.
 
-A KAN learns a basis expansion on each edge instead of a weight matrix
-per layer. Wraps ``jaxkan.models.KAN`` with a serialisation-clean
-static/dynamic split (module docstring has the reasoning): the one
-dynamic field is ``params``, everything else is static.
+A KAN learns a B-spline expansion on each edge instead of a weight matrix
+per layer. Only ``layers`` carries trainable weights; the rest is metadata.
 
 **Attributes**
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `in_size, out_size` | `int` | Input / output dimensionality. Static; pinned by ``layer_dims`` in the underlying KAN. |
-| `hidden_widths` | `tuple[int, ...]` | Widths of the hidden KAN layers in order. Static; combined with ``in_size`` and ``out_size`` to form ``layer_dims = [in_size, *hidden_widths, out_size]``. |
-| `grid_size` | `int` | Number of spline grid intervals (``G``). Static; passed as ``required_parameters['G']`` to jaxkan. |
-| `basis` | `str` | Layer-type code, one of ``"spline"`` or ``"base"``. Static. |
-| `grid_range` | `tuple[float, float]` | The input interval the spline grid covers, jaxkan's ``grid_range``. The basis sums to 1 inside it and fades to 0 a few grid cells outside, leaving only the silu residual. Inside a ``BoundedPredictor`` a boxed input arrives as a logit, which reaches about +-2.9 for the inner 90% of the box. The default ``(-3, 3)`` covers that, where jaxkan's own ``(-1, 1)`` would cover only the middle 46%. A KAN fed inputs already in ``[-1, 1]``, outside a ``BoundedPredictor``, fits better with ``(-1, 1)``, where its grid cells are three times finer. Static. |
-| `seed` | `int` | Integer seed used to build the underlying jaxkan model and to recreate its rng-state on demand inside ``__call__``. Derived from the user-supplied ``key`` at construction; static thereafter. |
-| `params` | `nnx.State` | The one dynamic field. The ``nnx.Param`` slice of the KAN's state, all float arrays. Trainable, and round-trips through ``eqx.tree_serialise_leaves``. |
+| `layers` | `tuple` | One spline layer per consecutive pair of widths, holding the arrays ``bias``, ``c_basis``, ``c_res`` and ``c_spl``. |
+| `in_size, out_size` | `int` | Input / output dimensionality (static). |
+| `hidden_widths` | `tuple[int, ...]` | Widths of the hidden KAN layers in order (static). Empty for a single layer from ``in_size`` to ``out_size``. |
+| `grid_size` | `int` | Number of spline grid intervals (static). |
+| `basis` | `str` | ``"spline"`` or ``"base"`` (static). Both compute the same function; the second name is kept so existing code still runs. |
+| `grid_range` | `tuple[float, float]` | The input interval the spline grid covers (static). The basis sums to 1 inside it and fades to 0 a few grid cells outside, leaving only the silu residual. Inside a ``BoundedPredictor`` a boxed input arrives as a logit, which reaches about +-2.9 for the inner 90% of the box, and the default ``(-3, 3)`` covers that. A KAN fed inputs already in ``[-1, 1]``, outside a ``BoundedPredictor``, fits better with ``(-1, 1)``, where its grid cells are three times finer. |
 
 <small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/kan.py#L123)</small>
 
@@ -672,13 +669,10 @@ reinitialized(self, *, key: 'Array') -> 'KANPredictor'
 Return a same-architecture KANPredictor with freshly initialised parameters.
 
 The re-init protocol used by the tournament. Building a new
-``KANPredictor`` rather than editing ``self.params`` keeps jaxkan's
-per-layer init in charge (normal basis coefficients with sd 0.1,
-unit spline scales, Glorot-uniform residual weights and zero bias),
-which leaf-level normal sampling would replace with a badly scaled
-scheme.
+``KANPredictor`` keeps the per-layer init of ``__init__``, which
+leaf-level normal sampling would replace with a badly scaled scheme.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/kan.py#L258)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/kan.py#L208)</small>
 
 <a id="kanpredictorwith_zero_final_head"></a>
 
@@ -690,20 +684,19 @@ with_zero_final_head(self) -> 'KANPredictor'
 
 Return a copy whose final KAN layer's parameters are all zero.
 
-The final head is the readout layer at index ``len(hidden_widths)``.
-Zeroing its four trainable arrays makes it produce
+Zeroing the readout layer's four trainable arrays makes it produce
 ``zeros(out_size)`` for any input, which inside a
 ``BoundedPredictor`` maps to the midpoint of the box in warped space:
 the geometric mean under a ``log`` warp, and ``edge + log 2`` for a
 one-sided bound under a linear warp (see
 [`MLPPredictor.with_zero_final_head`](/api/predictors#mlppredictorwith_zero_final_head)).
 
-Earlier layers keep their jaxkan-default init, so the feature
-transformation stays non-degenerate. Same intent as
+Earlier layers keep their init, so the feature transformation stays
+non-degenerate. Same intent as
 [`MLPPredictor.with_zero_final_head`](/api/predictors#mlppredictorwith_zero_final_head) over a different
 parameterisation.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/kan.py#L278)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/kan.py#L225)</small>
 
 ---
 

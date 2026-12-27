@@ -612,9 +612,7 @@ dependencies = [
     { name = "diffrax" },
     { name = "equinox" },
     { name = "evosax" },
-    { name = "flax" },
     { name = "jax" },
-    { name = "jaxkan" },
     { name = "jaxlib" },
     { name = "jaxtyping" },
     { name = "numpy" },
@@ -661,9 +659,7 @@ requires-dist = [
     { name = "diffrax", specifier = ">=0.7.0" },
     { name = "equinox", specifier = ">=0.13.7" },
     { name = "evosax", specifier = ">=0.2.0" },
-    { name = "flax", specifier = ">=0.12.1,<0.12.9" },
     { name = "jax", specifier = ">=0.10.0,<0.11" },
-    { name = "jaxkan", specifier = ">=0.3.7" },
     { name = "jaxlib", specifier = ">=0.10.0,<0.11" },
     { name = "jaxtyping", specifier = ">=0.3.0" },
     { name = "matplotlib", marker = "extra == 'examples'", specifier = ">=3.10.9" },
@@ -692,22 +688,6 @@ dev = [
     { name = "rlax", specifier = ">=0.1.9" },
     { name = "ruff", specifier = ">=0.15.12" },
     { name = "ty", specifier = ">=0.0.34" },
-]
-
-[[package]]
-name = "jaxkan"
-version = "0.3.7"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "flax" },
-    { name = "jax" },
-    { name = "numpy" },
-    { name = "optax" },
-    { name = "scipy" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/e9/5d/ffc696524dfff343d58fa9535e425373cf38541b8b698effdcf7d9bd3bb3/jaxkan-0.3.7.tar.gz", hash = "sha256:0dd568db4427185b2cea548627b37a14ef74d1d4ffa2e74a8fb75fda6bb7f8c3", size = 44703, upload-time = "2026-03-25T10:59:06.271Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/91/df/76319674b7b347a842d47c092de74ea76498cdd668a24560e975a8379de2/jaxkan-0.3.7-py3-none-any.whl", hash = "sha256:73857cabf1ff406645aab61e5135cb918d21b53d83b0bd61e2b5342159dc618d", size = 64020, upload-time = "2026-03-25T10:59:05.049Z" },
 ]
 
 [[package]]

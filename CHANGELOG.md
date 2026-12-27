@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `KANPredictor` is written in Equinox and no longer wraps jaxkan. Its weights are
+  plain arrays under `layers`, and `jaxkan` and `flax` are no longer direct
+  dependencies. It computes the same function as before for the same weights.
+  The same `key` now draws different starting weights, so a refit will not
+  repeat an earlier KAN run exactly.
+- `KANPredictor.params` and `KANPredictor.seed` are gone, so a freeze path into a
+  KAN's weights now starts at `layers`.
+- `KANPredictor` rejects a `grid_size` below 1 at construction.
+
 ## 0.4.0 — 2026-12-26
 
 ### Changed

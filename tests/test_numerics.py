@@ -39,6 +39,7 @@ from _models import (
     simulate_parameter,
 )
 from jax import Array
+from scipy.interpolate import BSpline
 
 import jaxhybridmodels as hm
 from jaxhybridmodels.data import (
@@ -80,7 +81,7 @@ from jaxhybridmodels.predictors import (
     reinitialize,
     reinitialize_pytree,
 )
-from jaxhybridmodels.predictors.kan import _scaffold_parts
+from jaxhybridmodels.predictors.kan import _bspline_basis
 from jaxhybridmodels.profiles import (
     constant_profile,
     piecewise_linear_profile,
@@ -1060,9 +1061,9 @@ def static_part(module: eqx.Module) -> eqx.Module:
 def test_restart_keeps_the_architecture_and_redraws_the_weights(build):
     predictor = build(jr.key(0))
     fresh = predictor.reinitialized(key=jr.key(11))
-    # Same architecture: same type and leaf shapes. (KAN derives a new
-    # static seed from the key, so the static fields need not match.)
+    # Same architecture: same type, static fields and leaf shapes.
     assert type(fresh) is type(predictor)
+    assert eqx.tree_equal(static_part(fresh), static_part(predictor))
     assert [a.shape for a in arrays(fresh)] == [a.shape for a in arrays(predictor)]
     assert any(
         not jnp.array_equal(a, b) for a, b in zip(arrays(predictor), arrays(fresh), strict=True)
@@ -1149,24 +1150,48 @@ def test_generic_restart_redraws_floats_and_keeps_integers():
     assert jnp.array_equal(reinitialize(p, key=jr.key(0)).weights, a.weights)
 
 
-def test_kan_scaffold_warmed_inside_jit_survives_a_second_trace():
-    """The cached scaffold must hold concrete arrays, not tracers.
+@pytest.mark.parametrize("grid_size,grid_range", [(3, (-3.0, 3.0)), (5, (-1.0, 2.0))])
+def test_kan_basis_matches_scipy_bsplines(grid_size, grid_range):
+    lower, upper = grid_range
+    step = (upper - lower) / grid_size
+    knots = lower + step * np.arange(-3, grid_size + 4)
+    # Off the knots, inside the grid and well outside it.
+    x = np.linspace(lower - 5 * step, upper + 5 * step, 101) + 0.0137 * step
+    expected = np.stack(
+        [
+            np.nan_to_num(BSpline.basis_element(knots[j : j + 5], extrapolate=False)(x))
+            for j in range(grid_size + 3)
+        ],
+        axis=-1,
+    )
+    basis = _bspline_basis(jnp.asarray(x), grid_size, grid_range)
+    np.testing.assert_allclose(basis, expected, atol=2e-5)
+    inside = (x > lower) & (x < upper)
+    np.testing.assert_allclose(np.sum(basis, axis=-1)[inside], 1.0, atol=2e-5)
 
-    ``_scaffold_parts`` memoises the jaxkan scaffold per architecture. The
-    first call usually happens inside ``jit``; built carelessly, the cache
-    then stores that trace's tracers and the next trace dies with
-    ``UnexpectedTracerError``.
-    """
-    _scaffold_parts.cache_clear()
-    predictor = kan(jr.key(0))
-    x = jnp.array([0.3, -0.2])
-    # Two distinct jitted callables, so two traces.
-    first = eqx.filter_jit(lambda p, v: p(v))(predictor, x)
-    second = eqx.filter_jit(lambda p, v: 2.0 * p(v))(predictor, x)
-    np.testing.assert_allclose(second, 2.0 * first, rtol=1e-6)
-    _, rest = _scaffold_parts(IN, OUT, (3,), 3, predictor.basis, predictor.seed)
-    leaves = [leaf for leaf in jtu.tree_leaves(rest) if hasattr(leaf, "shape")]
-    assert leaves and not any(isinstance(leaf, jax.core.Tracer) for leaf in leaves)
+
+def test_kan_layer_evaluates_its_edge_equation():
+    predictor = KANPredictor(in_size=2, out_size=3, hidden_widths=(), grid_size=4, key=jr.key(0))
+    (layer,) = predictor.layers
+    # Distinct scales and biases, which start at one and zero.
+    layer = eqx.tree_at(
+        lambda m: (m.c_spl, m.bias),
+        layer,
+        (1.0 + jnp.arange(6.0).reshape(3, 2), jnp.arange(3.0)),
+    )
+    x = jnp.array([0.4, -1.3])
+    basis = _bspline_basis(x, 4, (-3.0, 3.0))
+    expected = [
+        layer.bias[o]
+        + sum(
+            layer.c_spl[o, i] * jnp.dot(layer.c_basis[o, i], basis[i])
+            + layer.c_res[o, i] * jax.nn.silu(x[i])
+            for i in range(2)
+        )
+        for o in range(3)
+    ]
+    rebuilt = eqx.tree_at(lambda p: p.layers, predictor, (layer,))
+    np.testing.assert_allclose(rebuilt(x), jnp.stack(expected), rtol=1e-5)
 
 
 def _model_predictors() -> dict[str, eqx.Module]:
