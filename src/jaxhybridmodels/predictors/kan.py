@@ -1,179 +1,164 @@
-"""``KANPredictor``, wrapping a ``jaxkan`` Kolmogorov-Arnold network.
+"""``KANPredictor``, a Kolmogorov-Arnold network written in Equinox.
 
 A Kolmogorov-Arnold network (KAN) puts the learnable nonlinearity on the
-*edges*, as a basis expansion per connection, where an MLP uses a fixed
-activation on the nodes and learns a weight matrix. The trainable content
-of a KAN layer is therefore basis coefficients (``c_basis``, ``c_spl``,
-``c_res``, ``bias``).
+*edges*, as a B-spline expansion per connection, where an MLP uses a fixed
+activation on the nodes and learns a weight matrix. Each edge from input
+``i`` to output ``o`` computes::
 
-Static-vs-dynamic split
------------------------
-``jaxkan.models.KAN`` is a Flax NNX ``Module`` whose pytree leaves include
-``PRNGKeyArray`` and ``uint32`` rng counters alongside the float
-``nnx.Param`` arrays. ``eqx.tree_serialise_leaves`` refuses the typed
-PRNG-key leaves, so the raw KAN model cannot be a dynamic field here.
-Instead:
+    c_spl[o, i] * sum_j c_basis[o, i, j] * B_j(x_i) + c_res[o, i] * silu(x_i)
 
-* Static fields hold the architecture (``in_size``, ``out_size``,
-  ``hidden_widths``, ``grid_size``, ``basis``) and the integer ``seed``.
-* The one dynamic field ``params`` is the ``nnx.State`` from
-  ``nnx.split(model, nnx.Param, ...)``, float leaves only, with a
-  seed-independent structure that round-trips through Equinox.
-* The forward pass rebuilds the rng-bearing rest-state from ``seed`` and
-  merges ``self.params`` back in, so the merged model is JIT-traceable.
+and a layer sums its edges over ``i`` and adds a ``bias``. The ``B_j`` are
+cubic B-splines on a uniform grid. The grid is fixed by the static fields, so
+only the four coefficient arrays are pytree leaves.
 
-This ties the wrapper to ``flax.nnx`` pytree internals through
-``jaxkan``. The escape route, if jaxkan stops exposing ``Param``-based
-filtering, is to reimplement KAN directly on ``equinox``.
+The layer equations, default initialisation and parameter names follow the
+spline layer of jaxkan (https://github.com/srigas/jaxkan), which is
+distributed under this licence:
+
+    MIT License
+
+    Copyright (c) 2024 Spyros Rigas, Michalis Papachristou
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 """
 
 # ruff: noqa: F722
 
 from __future__ import annotations
 
-import functools
-from typing import Any
+import itertools
 
 import equinox as eqx
 import jax
 import jax.numpy as jnp
 import jax.random as jr
-from flax import nnx
-from jaxkan.models.KAN import KAN as _JaxKAN
+import numpy as np
 from jaxtyping import Array, Float
 
 from jaxhybridmodels.predictors.base import Predictor
 
-# Currently supported bases share the ``{k, G}`` parameter shape that
-# jaxkan threads through its ``required_parameters`` dict. Other bases
-# (rbf, chebyshev, ...) need a different parameter set and would require
-# extending the wrapper to know which parameters each basis demands.
+# Two names for one function. jaxkan's "base" and "spline" layers differ only in
+# how they store the coefficients, so both are accepted and computed the same way.
 _SUPPORTED_BASES: tuple[str, ...] = ("spline", "base")
 _SPLINE_ORDER_K: int = 3
 
 
-def _seed_from_key(key: Array) -> int:
-    """Derive a non-negative 31-bit Python ``int`` seed from a JAX PRNG key.
+def _bspline_basis(
+    x: Float[Array, " n"], grid_size: int, grid_range: tuple[float, float]
+) -> Float[Array, "n G+k"]:
+    """The ``grid_size + k`` cubic B-splines at each ``x``, by the Cox-de Boor recursion.
 
-    ``jaxkan.models.KAN`` takes ``seed: int`` rather than a key, and this
-    keeps the framework's ``key: Array`` contract. The ``int(...)`` forces a
-    host sync, which is fine because construction never happens inside JIT.
+    The knots are uniform and run ``k`` cells past ``grid_range`` on either
+    side, so the basis sums to 1 inside the range and is 0 more than ``k``
+    cells outside it. They are a NumPy constant, built from Python numbers
+    only, so nothing here is traced or trained.
     """
-    return int(jr.randint(key, (), 0, 2**31 - 1))
+    k = _SPLINE_ORDER_K
+    lower, upper = grid_range
+    cells = np.arange(-k, grid_size + k + 1)
+    # ``float`` is weak, so a float32 input keeps float32 knots under x64.
+    x = jnp.asarray(x, dtype=jnp.result_type(x, float))
+    knots = jnp.asarray(cells * ((upper - lower) / grid_size) + lower, dtype=x.dtype)
+    x = x[:, None]
+    basis = ((x >= knots[:-1]) & (x < knots[1:])).astype(x.dtype)
+    for order in range(1, k + 1):
+        left = (x - knots[: -(order + 1)]) / (knots[order:-1] - knots[: -(order + 1)])
+        right = (knots[order + 1 :] - x) / (knots[order + 1 :] - knots[1:-order])
+        basis = left * basis[:, :-1] + right * basis[:, 1:]
+    return basis
 
 
-def _build_kan(
-    in_size: int,
-    out_size: int,
-    hidden_widths: tuple[int, ...],
-    grid_size: int,
-    basis: str,
-    seed: int,
-    grid_range: tuple[float, float] = (-3.0, 3.0),
-) -> Any:
-    """Construct a ``jaxkan.models.KAN`` from the static architecture fields.
+class _SplineLayer(eqx.Module):
+    """One KAN layer, ``[n_in] -> [n_out]``. The module docstring has the equation."""
 
-    Module-level rather than a method so the cache below can key on the
-    fields alone. Keeps ``layer_dims`` and ``required_parameters`` in one
-    place for both the constructor and the forward pass.
-    """
-    return _JaxKAN(
-        layer_dims=[in_size, *hidden_widths, out_size],
-        layer_type=basis,
-        required_parameters={"k": _SPLINE_ORDER_K, "G": grid_size, "grid_range": grid_range},
-        seed=seed,
-    )
+    # Alphabetical, the order jaxkan's state flattened to, so a file that
+    # ``save_predictors`` wrote for the earlier jaxkan-backed "spline" KAN still reads.
+    bias: Float[Array, " n_out"]
+    c_basis: Float[Array, "n_out n_in G+k"]
+    c_res: Float[Array, "n_out n_in"]
+    c_spl: Float[Array, "n_out n_in"]
+    grid_size: int = eqx.field(static=True)
+    grid_range: tuple[float, float] = eqx.field(static=True)
 
+    def __init__(
+        self,
+        n_in: int,
+        n_out: int,
+        *,
+        grid_size: int,
+        grid_range: tuple[float, float],
+        key: Array,
+    ) -> None:
+        k_res, k_basis = jr.split(key)
+        self.bias = jnp.zeros(n_out)
+        self.c_basis = 0.1 * jr.normal(k_basis, (n_out, n_in, grid_size + _SPLINE_ORDER_K))
+        glorot = jax.nn.initializers.glorot_uniform(in_axis=-1, out_axis=-2)
+        self.c_res = glorot(k_res, (n_out, n_in), jnp.result_type(float))
+        self.c_spl = jnp.ones((n_out, n_in))
+        self.grid_size = grid_size
+        self.grid_range = grid_range
 
-@functools.cache
-def _scaffold_parts(
-    in_size: int,
-    out_size: int,
-    hidden_widths: tuple[int, ...],
-    grid_size: int,
-    basis: str,
-    seed: int,
-    grid_range: tuple[float, float] = (-3.0, 3.0),
-) -> tuple[Any, tuple[Any, ...]]:
-    """Cached ``(graphdef, rest_states)`` for one KAN architecture.
-
-    Keyed on the static fields alone, which are exactly what determines
-    the graph. The result holds no trainable parameters;
-    ``KANPredictor.__call__`` merges its own ``self.params`` back in.
-
-    Cached because a KAN inside a vector field is traced once per solver
-    stage, and rebuilding the jaxkan model in Python each time dominated
-    trace cost. The seed is part of the key, so each ``reinitialized`` adds
-    an entry: a tournament or ensemble keeps one per attempt, and each new
-    seed, a static field, also retraces the kernels that hold the KAN.
-    That is a few graph scaffolds per run, not the weights.
-
-    ``jax.ensure_compile_time_eval`` is load-bearing. The first call
-    usually lands inside a trace, and without the context jaxkan's grid
-    construction stages out into that trace, so the cache stores its
-    tracers and the next trace raises ``UnexpectedTracerError``.
-    """
-    with jax.ensure_compile_time_eval():
-        scaffold = _build_kan(in_size, out_size, hidden_widths, grid_size, basis, seed, grid_range)
-        graphdef, _params, *rest_states = nnx.split(scaffold, nnx.Param, ...)
-        rest = tuple(jax.tree.map(jnp.asarray, rest_states))
-    return graphdef, rest
+    def __call__(self, x: Float[Array, " n_in"]) -> Float[Array, " n_out"]:
+        basis = _bspline_basis(x, self.grid_size, self.grid_range)
+        spline = jnp.einsum("oij,oi,ij->o", self.c_basis, self.c_spl, basis)
+        return spline + self.c_res @ jax.nn.silu(x) + self.bias
 
 
 class KANPredictor(Predictor):
     """Kolmogorov-Arnold network ``Float[Array, "in_size"] -> Float[Array, "out_size"]``.
 
-    A KAN learns a basis expansion on each edge instead of a weight matrix
-    per layer. Wraps ``jaxkan.models.KAN`` with a serialisation-clean
-    static/dynamic split (module docstring has the reasoning): the one
-    dynamic field is ``params``, everything else is static.
+    A KAN learns a B-spline expansion on each edge instead of a weight matrix
+    per layer. Only ``layers`` carries trainable weights; the rest is metadata.
 
     Attributes
     ----------
+    layers : tuple
+        One spline layer per consecutive pair of widths, holding the arrays
+        ``bias``, ``c_basis``, ``c_res`` and ``c_spl``.
     in_size, out_size : int
-        Input / output dimensionality. Static; pinned by ``layer_dims`` in the
-        underlying KAN.
+        Input / output dimensionality (static).
     hidden_widths : tuple[int, ...]
-        Widths of the hidden KAN layers in order. Static; combined with
-        ``in_size`` and ``out_size`` to form ``layer_dims = [in_size,
-        *hidden_widths, out_size]``.
+        Widths of the hidden KAN layers in order (static). Empty for a single
+        layer from ``in_size`` to ``out_size``.
     grid_size : int
-        Number of spline grid intervals (``G``). Static; passed as
-        ``required_parameters['G']`` to jaxkan.
+        Number of spline grid intervals (static).
     basis : str
-        Layer-type code, one of ``"spline"`` or ``"base"``. Static.
+        ``"spline"`` or ``"base"`` (static). Both compute the same function;
+        the second name is kept so existing code still runs.
     grid_range : tuple[float, float]
-        The input interval the spline grid covers, jaxkan's ``grid_range``.
+        The input interval the spline grid covers (static).
         The basis sums to 1 inside it and fades to 0 a few grid cells
         outside, leaving only the silu residual. Inside a
         ``BoundedPredictor`` a boxed input arrives as a logit, which reaches
-        about +-2.9 for the inner 90% of the box. The default ``(-3, 3)``
-        covers that, where jaxkan's own ``(-1, 1)`` would cover only the
-        middle 46%. A KAN fed inputs already in ``[-1, 1]``, outside a
+        about +-2.9 for the inner 90% of the box, and the default ``(-3, 3)``
+        covers that. A KAN fed inputs already in ``[-1, 1]``, outside a
         ``BoundedPredictor``, fits better with ``(-1, 1)``, where its grid
-        cells are three times finer. Static.
-    seed : int
-        Integer seed used to build the underlying jaxkan model and to
-        recreate its rng-state on demand inside ``__call__``. Derived from
-        the user-supplied ``key`` at construction; static thereafter.
-    params : nnx.State
-        The one dynamic field. The ``nnx.Param`` slice of the KAN's
-        state, all float arrays. Trainable, and round-trips through
-        ``eqx.tree_serialise_leaves``.
+        cells are three times finer.
     """
 
+    layers: tuple[_SplineLayer, ...]
     in_size: int = eqx.field(static=True)
     out_size: int = eqx.field(static=True)
     hidden_widths: tuple[int, ...] = eqx.field(static=True)
     grid_size: int = eqx.field(static=True)
     basis: str = eqx.field(static=True)
-    seed: int = eqx.field(static=True)
     grid_range: tuple[float, float] = eqx.field(static=True)
-    # ``nnx.State`` is generic over ``MutableMapping[K, V]``. The concrete
-    # parameterisation is internal to flax-nnx and not part of this package's
-    # public API, so the annotation stays at ``Any, Any``: it keeps the type
-    # checker quiet without leaking flax internals.
-    params: nnx.State[Any, Any]
 
     def __init__(
         self,
@@ -186,12 +171,12 @@ class KANPredictor(Predictor):
         grid_range: tuple[float, float] = (-3.0, 3.0),
         key: Array,
     ) -> None:
-        """Build the KAN, split off its Param state, and pin the rest as static config.
+        """Build the layers, one key each.
 
-        ``key`` is required, not defaulted, and is used to derive the
-        integer ``seed`` threaded into ``jaxkan.models.KAN``. The KAN is
-        split immediately with ``nnx.split(model, nnx.Param, ...)``, so the
-        non-serialisable rng-state never lands on this module.
+        ``key`` is required, not defaulted, so reproducibility never rests on
+        a hidden global RNG. Spline coefficients start normal with sd 0.1,
+        spline scales at one, residual weights Glorot-uniform and biases at
+        zero.
         """
         if basis not in _SUPPORTED_BASES:
             raise ValueError(f"Basis {basis!r} not supported. Available: {list(_SUPPORTED_BASES)}")
@@ -199,71 +184,33 @@ class KANPredictor(Predictor):
         self.out_size = int(out_size)
         self.hidden_widths = tuple(int(w) for w in hidden_widths)
         self.grid_size = int(grid_size)
+        if self.grid_size < 1:
+            raise ValueError(f"KANPredictor grid_size must be at least 1; got {grid_size}")
         self.basis = basis
         self.grid_range = (float(grid_range[0]), float(grid_range[1]))
         if not self.grid_range[0] < self.grid_range[1]:
             raise ValueError(f"KANPredictor grid_range must be increasing; got {grid_range}")
-        self.seed = _seed_from_key(key)
-
-        model = self._build_model(self.seed)
-        # Filter the model's state into Params (trainable, float-only) and the
-        # rng-rest (uint32 counters and PRNGKeyArrays). Dropping the rest is
-        # deliberate: it is regenerated on demand from the same seed.
-        # nnx.split returns ``(GraphDef, State, *State)``, variadic in the
-        # number of filters, hence the trailing star unpack.
-        _, params, *_ = nnx.split(model, nnx.Param, ...)
-        # jaxkan builds its weights in float32 whatever the x64 flag, so a
-        # float64 run would quantise every gradient step at 1e-7. Cast to the
-        # default float, as every other predictor's weights are.
-        self.params = jax.tree.map(lambda leaf: jnp.asarray(leaf, dtype=float), params)
-
-    def _build_model(self, seed: int) -> Any:
-        """Construct a fresh ``jaxkan.models.KAN`` matching this predictor's static config."""
-        return _build_kan(
-            self.in_size,
-            self.out_size,
-            self.hidden_widths,
-            self.grid_size,
-            self.basis,
-            seed,
-            self.grid_range,
+        widths = (self.in_size, *self.hidden_widths, self.out_size)
+        keys = jr.split(key, len(widths) - 1)
+        self.layers = tuple(
+            _SplineLayer(
+                n_in, n_out, grid_size=self.grid_size, grid_range=self.grid_range, key=layer_key
+            )
+            for (n_in, n_out), layer_key in zip(itertools.pairwise(widths), keys, strict=True)
         )
 
     def __call__(self, x: Float[Array, " in_size"]) -> Float[Array, " out_size"]:
-        """Forward pass: ``[in_size] -> [out_size]``.
-
-        jaxkan's KAN expects a leading batch axis, added and stripped here.
-        The merged model takes its Param leaves from the trainable
-        ``self.params`` and its rng-state from a deterministic rebuild, so
-        the forward pass is a pure function of static config and params.
-
-        The graph and its split come from :func:`_scaffold_parts`, cached on
-        the static architecture. XLA folds them away either way, but the
-        Python-level rebuild ran on every retrace before the cache existed.
-        """
-        graphdef, rest_states = _scaffold_parts(
-            self.in_size,
-            self.out_size,
-            self.hidden_widths,
-            self.grid_size,
-            self.basis,
-            self.seed,
-            self.grid_range,
-        )
-        merged = nnx.merge(graphdef, self.params, *rest_states)
-        # Add/strip the batch axis required by jaxkan's per-layer matmuls.
-        y = merged(x[None, :])
-        return jnp.asarray(y[0])
+        """Forward pass: ``[in_size] -> [out_size]``."""
+        for layer in self.layers:
+            x = layer(x)
+        return x
 
     def reinitialized(self, *, key: Array) -> KANPredictor:
         """Return a same-architecture KANPredictor with freshly initialised parameters.
 
         The re-init protocol used by the tournament. Building a new
-        ``KANPredictor`` rather than editing ``self.params`` keeps jaxkan's
-        per-layer init in charge (normal basis coefficients with sd 0.1,
-        unit spline scales, Glorot-uniform residual weights and zero bias),
-        which leaf-level normal sampling would replace with a badly scaled
-        scheme.
+        ``KANPredictor`` keeps the per-layer init of ``__init__``, which
+        leaf-level normal sampling would replace with a badly scaled scheme.
         """
         return KANPredictor(
             in_size=self.in_size,
@@ -278,33 +225,17 @@ class KANPredictor(Predictor):
     def with_zero_final_head(self) -> KANPredictor:
         """Return a copy whose final KAN layer's parameters are all zero.
 
-        The final head is the readout layer at index ``len(hidden_widths)``.
-        Zeroing its four trainable arrays makes it produce
+        Zeroing the readout layer's four trainable arrays makes it produce
         ``zeros(out_size)`` for any input, which inside a
         ``BoundedPredictor`` maps to the midpoint of the box in warped space:
         the geometric mean under a ``log`` warp, and ``edge + log 2`` for a
         one-sided bound under a linear warp (see
         :meth:`MLPPredictor.with_zero_final_head`).
 
-        Earlier layers keep their jaxkan-default init, so the feature
-        transformation stays non-degenerate. Same intent as
+        Earlier layers keep their init, so the feature transformation stays
+        non-degenerate. Same intent as
         :meth:`MLPPredictor.with_zero_final_head` over a different
         parameterisation.
         """
-        last_idx = len(self.hidden_widths)
-
-        def _zero_if_in_last_layer(path: Any, leaf: Any) -> Any:
-            # Path through ``nnx.State`` looks like
-            # (DictKey('layers'), DictKey(<int>), GetAttrKey('value')), so
-            # match on the second element being the final-layer index. The
-            # ``getattr`` survives jax-tree internals wrapping paths
-            # differently.
-            if len(path) >= 2:
-                k0 = getattr(path[0], "key", None)
-                k1 = getattr(path[1], "key", None)
-                if k0 == "layers" and k1 == last_idx:
-                    return jnp.zeros_like(leaf)
-            return leaf
-
-        new_params = jax.tree_util.tree_map_with_path(_zero_if_in_last_layer, self.params)
-        return eqx.tree_at(lambda kp: kp.params, self, new_params)
+        zeroed = jax.tree.map(jnp.zeros_like, self.layers[-1])
+        return eqx.tree_at(lambda kp: kp.layers[-1], self, zeroed)

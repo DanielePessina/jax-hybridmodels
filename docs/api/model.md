@@ -21,9 +21,10 @@ HybridModel(
     *,
     predictors: 'Any',
     simulate_fn: 'Callable[..., Any]',
-    state_to_output: 'Callable[[Array], Array]',
+    state_to_output: 'Callable[..., Array]',
     output_channel_names: 'Sequence[str]',
     solver: 'SolverConfig | None' = None,
+    initial_state_fn: 'Callable[..., Array] | None' = None,
 ) -> None
 ```
 
@@ -42,11 +43,12 @@ unchanged.
 | --- | --- | --- |
 | `predictors` |  | Any predictor pytree, usually a dict of ``Parameter``, ``Constant`` and ``BoundedPredictor`` leaves. |
 | `simulate_fn` |  | Pure ``(predictors, ts, covariates, y0, solver)``, returning the ``[T, S]`` state at ``ts`` or the ``diffrax.Solution`` that holds it. `from_vector_field` writes one from a vector field. |
-| `state_to_output` |  | Pure ``[T, S] -> [T, D]``. |
+| `state_to_output` |  | Pure ``state_to_output(state) -> outputs``, ``[T, S] -> [T, D]``. It may also declare any of ``predictors``, ``covariates`` and ``ts`` by name, and then receives them as keywords, so a sensor model can be learned or depend on the conditions. |
 | `output_channel_names` |  | Names of the ``D`` output columns, in order. Must match the ``output_channel_names`` of every dataset passed in. |
 | `solver` |  | Integration settings, default ``SolverConfig()``. |
+| `initial_state_fn` |  | Optional pure ``(y0, predictors, covariates) -> y0``. It replaces the data's ``y0`` at the start of every experiment, so an unmeasured initial state can be a ``Parameter`` or a network of the conditions. Must return the full state, in ``y0``'s shape. Use this and not ``simulate_fn``, which multiple shooting also calls from the middle of a trajectory. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L75)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L76)</small>
 
 <a id="hybridmodelfit"></a>
 
@@ -105,7 +107,7 @@ Same as ``train_with_optax(model, ...)`` or
 ``train_with_evosax(model, ...)`` in `jaxhybridmodels.training`,
 picked by the type of ``config``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L286)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L314)</small>
 
 <a id="hybridmodelfit_ensemble"></a>
 
@@ -171,7 +173,7 @@ A seed whose warm-up or first step fails is dropped, so fewer than
 ``stop_reason`` ``"diverged"``. Optax only. The list goes straight
 into [`predict_ensemble`](/api/prediction#predict_ensemble).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L354)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L382)</small>
 
 <a id="hybridmodelnamed_values"></a>
 
@@ -194,7 +196,7 @@ values sit near them.
     result.model.named_values()
     # {"omega": 0.9997, "damping": 0.1}
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L260)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L288)</small>
 
 <a id="hybridmodelpredict"></a>
 
@@ -225,7 +227,7 @@ still integrates from its own start, so ``y0`` stays in place.
 ``data`` may be a ``Dataset`` from ``make_dataset`` or a sequence of
 experiments.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L433)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L461)</small>
 
 <a id="hybridmodelsimulate"></a>
 
@@ -256,12 +258,13 @@ observation time when ``t0`` is unset, whatever ``ts`` is passed; a
 Otherwise pass ``ts`` and ``y0``, and optionally ``covariates`` and
 ``t0``.
 
-``y0`` is the state at ``t0``, which defaults to ``ts[0]``. ``ts``
+``y0`` is the state at ``t0``, which defaults to ``ts[0]``. A model with
+an ``initial_state_fn`` applies it to this ``y0``, as in a fit. ``ts``
 must be finite, strictly increasing, and not before ``t0``. When
 ``t0`` precedes ``ts[0]`` it is integrated from but left out of the
 returned times and outputs.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L459)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L487)</small>
 
 <a id="hybridmodelwith_predictors"></a>
 
@@ -276,7 +279,7 @@ This model with its predictors replaced, for the end of a custom loop.
 ``predictors`` must have the same structure as ``self.predictors``.
 Everything else about the model stays the same.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L158)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L176)</small>
 
 ---
 

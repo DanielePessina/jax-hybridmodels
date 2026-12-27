@@ -60,6 +60,7 @@ import numpy as np
 import optax
 from jaxtyping import Array, ArrayLike
 
+from jaxhybridmodels._hooks import observe_bucket
 from jaxhybridmodels.data import BucketPayload, Dataset, horizon_rows
 from jaxhybridmodels.losses import Pooling
 from jaxhybridmodels.solver import SolverConfig, simulation_state
@@ -237,7 +238,7 @@ def predict_bucket_obs(
     bp: BucketPayload,
     *,
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
 ) -> Array:
     """Simulate every experiment in the bucket and project to ``[N, T, D]``.
@@ -249,13 +250,13 @@ def predict_bucket_obs(
     traced into whichever kernel calls it.
     """
     full = simulate_bucket(predictors, bp, simulate_fn=simulate_fn, solver=solver)
-    return jax.vmap(state_to_output)(full)
+    return observe_bucket(state_to_output, full, predictors, bp)
 
 
 def build_bucket_step(
     *,
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
     loss_fn: Callable[[Array, BucketPayload], Array],
     trainable: Any,
@@ -302,7 +303,7 @@ def build_bucket_step(
             simulate_fn=simulate_fn,
             solver=solver,
         )
-        pred_obs = jax.vmap(state_to_output)(full_state)
+        pred_obs = observe_bucket(state_to_output, full_state, predictors, bp_masked)
         return _shared_terms(loss_fn(pred_obs, bp_masked), full_state, bp_masked, share)
 
     def _shared_terms(
@@ -338,7 +339,7 @@ def build_bucket_step(
 def build_score_bucket(
     *,
     simulate_fn: Callable[..., Array],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
     loss_fn: Callable[[Array, BucketPayload], Array],
     trajectory_penalty_fn: Callable[[Array, BucketPayload], Array] | None = None,
@@ -358,7 +359,7 @@ def build_score_bucket(
     def jitted_score(predictors: Any, bp: BucketPayload, horizon: Array, share: Array) -> Array:
         bp_masked = apply_length_mask(bp, horizon)
         full_state = simulate_bucket(predictors, bp_masked, simulate_fn=simulate_fn, solver=solver)
-        pred_obs = jax.vmap(state_to_output)(full_state)
+        pred_obs = observe_bucket(state_to_output, full_state, predictors, bp_masked)
         data_share, penalty_share = split_share(share)
         loss = data_share * loss_fn(pred_obs, bp_masked)
         if trajectory_penalty_fn is not None and trajectory_penalty_weight != 0.0:

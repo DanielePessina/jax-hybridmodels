@@ -136,3 +136,17 @@ def test_distribution_metadata_matches_public_version():
     assert "LICENSE" in (package.get_all("License-File") or [])
     assert "Development Status :: 4 - Beta" in (package.get_all("Classifier") or [])
     assert jaxhybridmodels.__version__ == package["Version"]
+
+
+def test_state_to_output_gets_only_the_context_it_names():
+    from jaxhybridmodels._hooks import _requested_context
+
+    assert _requested_context(lambda state: state) == ()
+    # The first parameter is the state, whatever it is called.
+    assert _requested_context(lambda ts: ts) == ()
+    assert _requested_context(lambda state, ts, other=1: state) == ("ts",)
+    assert _requested_context(lambda state, *, covariates, predictors: state) == (
+        "predictors",
+        "covariates",
+    )
+    assert _requested_context(lambda state, **context: state) == ("predictors", "covariates", "ts")

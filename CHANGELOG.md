@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `state_to_output` may declare `predictors`, `covariates` and `ts` by name and
+  receives them as keywords, so a sensor model can be learned or depend on the
+  conditions. One-argument functions work as before.
+- `HybridModel(initial_state_fn=)` computes the starting state from `y0`, the
+  predictors and the covariates, so an unmeasured initial state can be learned.
+  Multiple shooting applies it to the first segment only.
+- `jaxhybridmodels.petab.load_petab` reads a PEtab v2 problem, with or without the
+  SciML extension, as a `HybridModel`, a `Dataset`, an `Objective` and a trainable
+  mask. Install with `jax-hybridmodels[petab]` on Python 3.12 or later.
+- The network placement example fits one reactor with a network in five places.
+
+### Changed
+
+- `KANPredictor` is written in Equinox and no longer wraps jaxkan. Its weights are
+  plain arrays under `layers`, and `jaxkan` and `flax` are no longer direct
+  dependencies. It computes the same function as before for the same weights.
+  The same `key` now draws different starting weights, so a refit will not
+  repeat an earlier KAN run exactly.
+- `KANPredictor.params` and `KANPredictor.seed` are gone, so a freeze path into a
+  KAN's weights now starts at `layers`.
+- `KANPredictor` rejects a `grid_size` below 1 at construction.
+- JAX 0.11 and 0.12 are supported, so the package installs beside others that need
+  them, such as jaxgsa. Python 3.11 stays on JAX 0.10, the last to support it.
+
 ## 0.4.0 — 2026-12-26
 
 ### Changed

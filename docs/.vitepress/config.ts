@@ -35,6 +35,7 @@ export default defineConfig({
         { text: 'Ensembles', link: '/guide/ensembles' },
         { text: 'Uncertainty', link: '/guide/uncertainty' },
         { text: 'Saving and loading', link: '/guide/serialization' },
+        { text: 'PEtab SciML', link: '/guide/petab' },
         { text: 'Troubleshooting', link: '/guide/troubleshooting' },
         { text: 'Recommendations', link: '/guide/recommendations' },
       ],
@@ -43,6 +44,7 @@ export default defineConfig({
         { text: 'Overview', link: '/examples/' },
         { text: 'Harmonic oscillator', link: '/examples/pendulum' },
         { text: 'Crystallisation', link: '/examples/crystallisation' },
+        { text: 'Network placement', link: '/examples/network-placement' },
         { text: 'Hybrid ODE', link: '/examples/hybrid-ode' },
         { text: 'Tubular reactor', link: '/examples/tubular-reactor' },
         { text: 'Batch reactor', link: '/examples/batch-reactor' },
@@ -75,6 +77,7 @@ export default defineConfig({
         { text: 'UI', link: '/api/ui' },
         { text: 'RNG', link: '/api/rng' },
         { text: 'Inference', link: '/api/inference' },
+        { text: 'PEtab', link: '/api/petab' },
       ],
     },
 

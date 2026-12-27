@@ -286,6 +286,32 @@ CASES: list[tuple[str, Callable[[], Any], type[Exception], str]] = [
         "state_to_output returned shape",
     ),
     (
+        "initial-state-shape",
+        lambda: fit(
+            hm.HybridModel(
+                predictors=parameter_predictors(),
+                simulate_fn=parameter_model().simulate_fn,
+                state_to_output=identity,
+                output_channel_names=("conc",),
+                initial_state_fn=lambda y0, predictors, covariates: y0[0],
+            )
+        ),
+        ValueError,
+        "initial_state_fn returned shape",
+    ),
+    (
+        "initial-state-not-callable",
+        lambda: hm.HybridModel(
+            predictors=parameter_predictors(),
+            simulate_fn=parameter_model().simulate_fn,
+            state_to_output=identity,
+            output_channel_names=("conc",),
+            initial_state_fn=unchecked(jnp.zeros(1)),
+        ),
+        TypeError,
+        "initial_state_fn must be callable",
+    ),
+    (
         "model-channels",
         lambda: hm.HybridModel(
             predictors=parameter_predictors(),

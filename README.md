@@ -43,7 +43,8 @@ uv add jax-hybridmodels
 ```
 
 The distribution is `jax-hybridmodels`; the import is `jaxhybridmodels`. Add
-`jax-hybridmodels[pandas]` for `PredictionResult.to_dataframe`.
+`jax-hybridmodels[pandas]` for `PredictionResult.to_dataframe`, and
+`jax-hybridmodels[petab]` (Python 3.12 or later) to read PEtab SciML problems.
 
 ### Development
 

@@ -287,9 +287,8 @@ def main() -> None:
     parser.add_argument("--steps", type=int, default=600)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--seed", type=int, default=0)
-    # Spline resolution per KAN edge. 5 is the jaxkan default and suits the
-    # smooth log-rate surfaces here. basis="base" drops the spline, as an
-    # ablation.
+    # Spline resolution per KAN edge. 5 suits the smooth log-rate surfaces
+    # here. The two bases are two names for the same function.
     parser.add_argument("--kan-grid-size", type=int, default=5)
     parser.add_argument("--kan-basis", choices=("spline", "base"), default="spline")
     parser.add_argument(
@@ -313,7 +312,7 @@ def main() -> None:
 
     def kan(key: Array) -> hm.KANPredictor:
         # The zero head starts the output at the midpoint of each log-bound.
-        # Without it jaxkan's init lands decades below the midpoint of the
+        # Without it the default init lands decades below the midpoint of the
         # asymmetric nucleation box, the moments never move, and the loss
         # stays flat. A random MLP already starts near zero output.
         return hm.KANPredictor(

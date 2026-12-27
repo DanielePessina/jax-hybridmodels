@@ -85,7 +85,7 @@ roughly the midpoint of its box, so `LOG10_GROWTH_BOUNDS = (-15.0, -5.0)`
 starts growth near $10^{-10}$ m/s, a plausible early rate. A wider box
 starts decades higher and makes the ODE too stiff to integrate from the
 first step. The KAN family also calls `.with_zero_final_head()`, which
-puts its first output exactly at the midpoint; jaxkan's default init lands
+puts its first output exactly at the midpoint; the default init lands
 decades below it and the loss never moves.
 
 Temperature is a covariate and supersaturation comes from the state, but

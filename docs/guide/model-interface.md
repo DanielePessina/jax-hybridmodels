@@ -149,6 +149,7 @@ curves = eqx.filter_vmap(
 | `predictors` | Equinox PyTree | Values and networks the ODE reads. |
 | `simulate_fn` | Callable | Integrates one experiment. |
 | `state_to_output` | Callable | Maps the full state to observed channels. |
+| `initial_state_fn` | Callable, optional | Computes the starting state from `y0`. |
 | `solver` | `SolverConfig` | Diffrax solver settings. |
 
 The dataset holds observations, masks, initial states and covariates, and
@@ -223,6 +224,48 @@ def state_to_output(state):
 
 It receives one trajectory, `[T, S]`, and returns `[T, D]` with columns in
 `output_channel_names` order. The bucket dimension is added by vmap.
+
+It may also declare any of `predictors`, `covariates` and `ts` by name, and
+then receives them as keywords. That lets the sensor be learned, or depend on
+the conditions:
+
+```python
+def state_to_output(state, *, predictors, covariates):
+    return predictors["gain"].value * state[:, :1] + covariates["baseline"]
+```
+
+`ts` is the `[T]` time axis of the rows in `state`. The first argument is always
+the state, so an existing one-argument function is unaffected.
+
+## Learned initial states
+
+By default the solve starts from the data's `y0`. When part of that state was
+not measured, pass `initial_state_fn` to compute it from the predictors and the
+conditions:
+
+```python
+def initial_state_fn(y0, predictors, covariates):
+    return y0.at[1].set(predictors["biomass_0"].value)
+
+
+model = hm.HybridModel.from_vector_field(
+    vector_field=vector_field,
+    predictors=predictors,
+    initial_state_fn=initial_state_fn,
+    state_to_output=state_to_output,
+    output_channel_names=("concentration",),
+)
+```
+
+It runs once per experiment, in fits, predictions, `simulate` and the
+likelihood, and returns the full state in the shape of `y0`. The entries you
+replace can hold any finite placeholder in the data. Do not change `y0` inside
+`simulate_fn` instead: multiple shooting also calls `simulate_fn` from the
+middle of a trajectory.
+
+A single `Parameter` is one value shared by every experiment. For a value per
+experiment, use a network of the conditions, or a `Parameter` array indexed by
+an integer covariate.
 
 ## Predictor containers
 

@@ -23,6 +23,7 @@ import jax.tree_util as jtu
 import numpy as np
 from jaxtyping import Array
 
+from jaxhybridmodels._hooks import InitialStateSimulation, observe
 from jaxhybridmodels.data import (
     BucketPayload,
     Data,
@@ -92,17 +93,27 @@ class HybridModel(eqx.Module):
         ``[T, S]`` state at ``ts`` or the ``diffrax.Solution`` that holds it.
         :meth:`from_vector_field` writes one from a vector field.
     state_to_output
-        Pure ``[T, S] -> [T, D]``.
+        Pure ``state_to_output(state) -> outputs``, ``[T, S] -> [T, D]``. It
+        may also declare any of ``predictors``, ``covariates`` and ``ts`` by
+        name, and then receives them as keywords, so a sensor model can be
+        learned or depend on the conditions.
     output_channel_names
         Names of the ``D`` output columns, in order. Must match the
         ``output_channel_names`` of every dataset passed in.
     solver
         Integration settings, default ``SolverConfig()``.
+    initial_state_fn
+        Optional pure ``(y0, predictors, covariates) -> y0``. It replaces the
+        data's ``y0`` at the start of every experiment, so an unmeasured
+        initial state can be a ``Parameter`` or a network of the conditions.
+        Must return the full state, in ``y0``'s shape. Use this and not
+        ``simulate_fn``, which multiple shooting also calls from the middle
+        of a trajectory.
     """
 
     predictors: Any
     simulate_fn: Callable[..., Any] = eqx.field(static=True)
-    state_to_output: Callable[[Array], Array] = eqx.field(static=True)
+    state_to_output: Callable[..., Array] = eqx.field(static=True)
     output_channel_names: tuple[str, ...] = eqx.field(static=True)
     solver: SolverConfig = eqx.field(static=True)
 
@@ -111,9 +122,10 @@ class HybridModel(eqx.Module):
         *,
         predictors: Any,
         simulate_fn: Callable[..., Any],
-        state_to_output: Callable[[Array], Array],
+        state_to_output: Callable[..., Array],
         output_channel_names: Sequence[str],
         solver: SolverConfig | None = None,
+        initial_state_fn: Callable[..., Array] | None = None,
     ) -> None:
         if isinstance(output_channel_names, str):
             raise TypeError(
@@ -124,6 +136,10 @@ class HybridModel(eqx.Module):
             raise ValueError("output_channel_names must be nonempty and unique")
         if not callable(simulate_fn) or not callable(state_to_output):
             raise TypeError("simulate_fn and state_to_output must be callables")
+        if initial_state_fn is not None:
+            if not callable(initial_state_fn):
+                raise TypeError("initial_state_fn must be callable")
+            simulate_fn = InitialStateSimulation(simulate_fn, initial_state_fn)
         self.predictors = predictors
         self.simulate_fn = simulate_fn
         self.state_to_output = state_to_output
@@ -136,9 +152,10 @@ class HybridModel(eqx.Module):
         *,
         vector_field: Callable[..., Any],
         predictors: Any,
-        state_to_output: Callable[[Array], Array],
+        state_to_output: Callable[..., Array],
         output_channel_names: Sequence[str],
         solver: SolverConfig | None = None,
+        initial_state_fn: Callable[..., Array] | None = None,
     ) -> HybridModel:
         """Build a model whose ``simulate_fn`` is one ODE solve of ``vector_field``.
 
@@ -153,6 +170,7 @@ class HybridModel(eqx.Module):
             state_to_output=state_to_output,
             output_channel_names=output_channel_names,
             solver=solver,
+            initial_state_fn=initial_state_fn,
         )
 
     def with_predictors(self, predictors: Any) -> HybridModel:
@@ -201,7 +219,17 @@ class HybridModel(eqx.Module):
         with _note_user_code(caller, self.predictors, covariates, y0.shape):
             state = eqx.filter_eval_shape(state_of, self.predictors)
             self._check_state_shape(state.shape, ts.shape[0], caller)
-            output = jax.eval_shape(self.state_to_output, state)
+            output = eqx.filter_eval_shape(
+                lambda predictors, state: observe(
+                    self.state_to_output,
+                    state,
+                    predictors=predictors,
+                    covariates=covariates,
+                    ts=ts,
+                ),
+                self.predictors,
+                state,
+            )
             self._check_output_shape(output.shape, state.shape, caller)
 
     def _check_state_shape(self, shape: tuple[int, ...], n_times: int, caller: str) -> None:
@@ -478,7 +506,8 @@ class HybridModel(eqx.Module):
         Otherwise pass ``ts`` and ``y0``, and optionally ``covariates`` and
         ``t0``.
 
-        ``y0`` is the state at ``t0``, which defaults to ``ts[0]``. ``ts``
+        ``y0`` is the state at ``t0``, which defaults to ``ts[0]``. A model with
+        an ``initial_state_fn`` applies it to this ``y0``, as in a fit. ``ts``
         must be finite, strictly increasing, and not before ``t0``. When
         ``t0`` precedes ``ts[0]`` it is integrated from but left out of the
         returned times and outputs.
@@ -543,7 +572,15 @@ class HybridModel(eqx.Module):
             )
             self._check_state_shape(state.shape, grid.shape[0], "simulate")
             state = state[offset:]
-            output = jnp.asarray(self.state_to_output(state))
+            output = jnp.asarray(
+                observe(
+                    self.state_to_output,
+                    state,
+                    predictors=self.predictors,
+                    covariates=cov,
+                    ts=times,
+                )
+            )
         self._check_output_shape(output.shape, state.shape, "simulate")
         return ExperimentPrediction(
             ts=times,

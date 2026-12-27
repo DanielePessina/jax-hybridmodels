@@ -4,7 +4,8 @@ Single shooting solves each experiment once, from ``y0`` to its last sample.
 With a poor starting guess, an oscillating or stiff system, or a long
 horizon, that trajectory drifts away from the data early, and the loss stops
 measuring how wrong the parameters are. Multiple shooting splits each
-trajectory into segments. Segment 0 starts from ``y0``; every later segment
+trajectory into segments. Segment 0 starts from ``y0``, or from the model's
+``initial_state_fn`` of it; every later segment
 starts from its own state at its first sample, a **node**, which is trained
 alongside the predictors. A penalty on the **gap** where one segment ends
 and the next begins pulls the segments back into one trajectory.
@@ -38,7 +39,7 @@ A node is the full state, measured or not. When a segmented phase starts,
 the bucket is solved once at the current predictors (``throw=False``) and
 each node is read off that solve at its time, so the segments start joined
 and the first loss equals the single-shooting one. An experiment whose solve
-fails falls back to ``y0`` at every node.
+fails falls back to its starting state at every node.
 
 The optimiser trains ``z`` with ``node = scale * z``. ``scale`` is, per
 experiment and state, the largest absolute value along that starting solve,
@@ -60,6 +61,7 @@ import jax.numpy as jnp
 import numpy as np
 from jaxtyping import Array, ArrayLike
 
+from jaxhybridmodels._hooks import observe_bucket, split_initial_state
 from jaxhybridmodels.data import BucketPayload, Dataset, horizon_rows
 from jaxhybridmodels.solver import SolverConfig, simulation_state
 from jaxhybridmodels.training.kernels import apply_length_mask, share_pair, split_share
@@ -143,12 +145,14 @@ def shoot_bucket(
     """
     samples = jnp.asarray(layout.samples)
     segment, position = jnp.asarray(layout.segment), jnp.asarray(layout.position)
+    first_state, solve = split_initial_state(simulate_fn)
 
     def per_experiment(ts: Array, covariates: Any, y0: Array, own: Array) -> tuple[Array, Array]:
-        starts = jnp.concatenate([y0[None, :], own.astype(y0.dtype)], axis=0)
+        first = first_state(predictors, covariates, y0)
+        starts = jnp.concatenate([first[None, :], own.astype(first.dtype)], axis=0)
 
         def one_segment(seg_ts: Array, start: Array) -> Array:
-            return simulation_state(simulate_fn(predictors, seg_ts, covariates, start, solver))
+            return simulation_state(solve(predictors, seg_ts, covariates, start, solver))
 
         states = jax.vmap(one_segment)(ts[samples], starts)  # [K, L, S]
         gaps = states[:-1, layout.length - 1] - own
@@ -178,7 +182,7 @@ def build_shooting_kernels(
     *,
     segments: int,
     simulate_fn: Callable[..., Any],
-    state_to_output: Callable[[Array], Array],
+    state_to_output: Callable[..., Array],
     solver: SolverConfig,
     loss_fn: Callable[[Array, BucketPayload], Array],
     trainable: Any,
@@ -209,7 +213,8 @@ def build_shooting_kernels(
         )
         scored = apply_length_mask(bp, horizon)
         data_share, penalty_share = split_share(share)
-        data = data_share * loss_fn(jax.vmap(state_to_output)(full), scored)
+        pred_obs = observe_bucket(state_to_output, full, predictors, bp)
+        data = data_share * loss_fn(pred_obs, scored)
         if trajectory_penalty_fn is not None and trajectory_penalty_weight != 0.0:
             penalty = trajectory_penalty_fn(full, scored)
             data = data + penalty_share * trajectory_penalty_weight * penalty
@@ -301,17 +306,21 @@ def build_checked_simulation(
 
     The nodes start on this solve. It runs with ``throw=False``, so an
     experiment whose solve fails comes back unsolved instead of ending the
-    run, and its nodes fall back to ``y0``.
+    run. Its states are then its starting state at every time, so its nodes
+    fall back to that.
     """
     quiet = dataclasses.replace(solver, throw=False)
+    first_state, solve = split_initial_state(simulate_fn)
 
     @eqx.filter_jit
     def simulate(predictors: Any, bp: BucketPayload) -> tuple[Array, Array]:
-        def one(ts: Array, covariates: Any, y0: Array) -> Array:
-            return simulation_state(simulate_fn(predictors, ts, covariates, y0, quiet))
+        def one(ts: Array, covariates: Any, y0: Array) -> tuple[Array, Array]:
+            first = first_state(predictors, covariates, y0)
+            states = simulation_state(solve(predictors, ts, covariates, first, quiet))
+            solved = jnp.all(jnp.isfinite(states))
+            return jnp.where(solved, states, first[None, :].astype(states.dtype)), solved
 
-        states = jax.vmap(one)(bp.ts, bp.covariates, bp.y0)
-        return states, jnp.all(jnp.isfinite(states), axis=(1, 2))
+        return jax.vmap(one)(bp.ts, bp.covariates, bp.y0)
 
     return simulate
 
@@ -329,16 +338,14 @@ def bucket_nodes(
     segments: int,
     simulate: Callable[[Any, BucketPayload], tuple[Array, Array]],
 ) -> tuple[Array, Array]:
-    """One bucket's ``(z, scale)``, on a solve at ``predictors`` or at ``y0`` where it fails."""
-    states, solved = simulate(predictors, bp)
-    y0 = bp.y0.astype(states.dtype)
-    filled = jnp.where(solved[:, None, None], states, y0[:, None, :])
-    own = jnp.max(jnp.abs(filled), axis=1)  # [N, S]
+    """One bucket's ``(z, scale)``, on a solve at ``predictors``, or at the start where it fails."""
+    states, _ = simulate(predictors, bp)
+    own = jnp.max(jnp.abs(states), axis=1)  # [N, S]
     floor = 1e-3 * jnp.max(own, axis=0, keepdims=True)
     scale = jnp.maximum(own, floor)
     scale = jnp.where(scale > 0, scale, 1.0)[:, None, :]
     layout = segment_layout(int(bp.ts.shape[1]), segments)
-    nodes = filled[:, jnp.asarray(layout.boundaries, dtype=jnp.int32)]
+    nodes = states[:, jnp.asarray(layout.boundaries, dtype=jnp.int32)]
     return nodes / scale, scale
 
 
