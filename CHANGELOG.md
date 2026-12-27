@@ -4,6 +4,9 @@
 
 ### Added
 
+- `HybridModel.sweep` simulates many values of any parameters and covariates in one
+  compiled call and returns an `[n, T, D]` array, the form that jaxgsa and other
+  sensitivity, design and optimisation packages take.
 - `Signal` holds an input measured over time, such as a logged temperature, among an
   experiment's covariates. It is read with `covariates["temperature"](t)`, each
   experiment may have its own points, and `from_vector_field` ends a solver step

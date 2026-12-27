@@ -117,6 +117,15 @@ smooth = fitted.simulate(experiments[0], n_points=200)
 observation, as in `predict`; it needs `experiment=` and cannot be
 combined with `ts`.
 
+To run many variants of the same conditions at once, use `sweep`. It takes arrays of
+parameter values and covariates by name and returns one `[n, T, D]` array:
+
+```python
+outputs = fitted.sweep({"rate": rates, "temperature": temperatures}, experiments[0])
+```
+
+See [Other packages](/guide/other-packages) for what that is useful for.
+
 `output_channel_names` must match the dataset's, in order.
 
 ## The model is an Equinox module
