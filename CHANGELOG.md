@@ -4,6 +4,8 @@
 
 ### Added
 
+- `load_petab` reads networks with convolution, pooling, normalisation (except batch
+  normalisation), bilinear and flatten layers, and network inputs given as array files.
 - `HybridModel(state_like=)` lets a state have named parts, such as
   `{"biomass": ..., "substrate": ...}`, in the vector field, `simulate_fn`,
   `state_to_output`, `initial_state_fn`, trajectory penalties and `y0`.

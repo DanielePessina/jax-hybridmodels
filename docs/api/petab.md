@@ -41,9 +41,9 @@ and span three decades or more, it is searched on a log scale.
 
 | Item | Type | Description |
 | --- | --- | --- |
-| `UnsupportedPetabError` |  | For a feature outside the importer's scope: SBML events, an experiment with more than one period or a pre-equilibration, steady-state measurements, network layers other than ``Linear``, networks not given as YAML, and inputs read from an array file. |
+| `UnsupportedPetabError` |  | For a feature outside the importer's scope: SBML events, an experiment with more than one period or a pre-equilibration, steady-state measurements, batch normalisation, and networks not given as YAML. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L707)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L773)</small>
 
 ---
 
@@ -73,7 +73,7 @@ A PEtab problem as this library's objects.
 | `objective` | `Objective` | The negative log-likelihood, summed over the measurements. |
 | `trainable` | `Any` | The mask of what the parameter table marks as estimated. Pass it to ``fit``: the default mask would also train a network, or part of one, that the problem holds fixed. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L660)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L726)</small>
 
 <a id="petabproblemlog_likelihood"></a>
 
@@ -88,7 +88,7 @@ The log-likelihood of ``data`` under ``model``, by default the nominal one.
 Tight solver tolerances and x64 are needed to compare it with a
 published value.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L690)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L756)</small>
 
 ---
 
@@ -99,19 +99,23 @@ published value.
 <small>`from jaxhybridmodels.petab import GraphNetwork`</small>
 
 ```python
-GraphNetwork(layers: 'dict[str, eqx.nn.Linear]', graph: 'tuple[_Node, ...]') -> None
+GraphNetwork(
+    layers: 'dict[str, eqx.nn.Linear | TorchLayer]',
+    graph: 'tuple[_Node, ...]',
+) -> None
 ```
 
 A network described by a PEtab SciML YAML file, held as Equinox layers.
 
-``layers`` maps each layer's id to an ``eqx.nn.Linear``. The rest is the
+``layers`` maps each layer's id to an ``eqx.nn.Linear``, or for any other kind
+to a module holding its ``weights`` under PyTorch's names. The rest is the
 static list of operations that joins them. Called with one array per
 network input, usually one vector, it returns the network's output.
 
 Any callable with the same input and output sizes can take its place in
 ``model.predictors``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L112)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L114)</small>
 
 <a id="graphnetworkreinitialized"></a>
 
@@ -127,4 +131,4 @@ Uses Equinox's own draw for a ``Linear``, uniform within ``1 / sqrt(in_features)
 which is also PyTorch's. It scales with the width, so a wide layer does not start
 saturated.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L142)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/petab.py#L145)</small>
