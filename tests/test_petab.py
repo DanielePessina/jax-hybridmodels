@@ -222,6 +222,13 @@ def _write(root, *, tables=None, config=None, networks=None):
     return root / "problem.yaml"
 
 
+ARRAY_TABLES = {
+    "mapping.tsv": TABLES["mapping.tsv"].replace("start.inputs[0][0]", "start.inputs[0]"),
+    "hybridization.tsv": TABLES["hybridization.tsv"].replace("start_temp temp", "start_temp array"),
+}
+"""The same problem, with the ``start`` network's input read from an array file."""
+
+
 @pytest.fixture(scope="module")
 def problem(tmp_path_factory):
     solver = hm.SolverConfig(rtol=1e-6, atol=1e-7)
@@ -279,6 +286,46 @@ def test_likelihood_and_predictions_match_the_problem_written_by_hand(problem):
         assert float(outputs[observable][row]) == pytest.approx(mean, rel=1e-4)
         if observable == "obs_b":
             assert float(outputs["obs_b.sd"][row]) == pytest.approx(sd, rel=1e-4)
+
+
+@pytest.mark.parametrize("change", ["per condition", "for all"])
+def test_a_network_input_can_come_from_an_array_file(tmp_path, problem, change):
+    path = _write(tmp_path, tables=ARRAY_TABLES)
+    with h5py.File(tmp_path / "weights.hdf5", "a") as file:
+        if change == "per condition":
+            file["inputs/start_temp/warm"], file["inputs/start_temp/cold"] = [1.5], [0.4]
+        else:
+            file["inputs/start_temp/0"] = [1.5]
+    arrays = load_petab(path, solver=problem.model.solver)
+    a, b = arrays.model.predict(arrays.data), problem.model.predict(problem.data)
+    np.testing.assert_allclose(a["e1"].outputs["obs_b"], b["e1"].outputs["obs_b"], rtol=1e-5)
+    same = np.allclose(a["e2"].outputs["obs_b"], b["e2"].outputs["obs_b"], rtol=1e-5)
+    assert same == (change == "per condition")
+
+
+def test_other_layers_read_and_dropout_is_left_out(tmp_path):
+    layers = [
+        {"layer_id": "u", "layer_type": "Flatten", "args": {"start_dim": 0}},
+        {"layer_id": "d", "layer_type": "Dropout", "args": {"p": 0.5}},
+        *_network((1, 3, 1))["layers"],
+    ]
+    forward = _network((1, 3, 1))["forward"]
+    names = [("u", "x"), ("d", "u")]
+    extra = [
+        {"name": n, "op": "call_module", "target": n, "args": [a], "kwargs": {}} for n, a in names
+    ]
+    forward = [forward[0], *extra, {**forward[1], "args": ["d"]}, *forward[2:]]
+    path = _write(tmp_path, networks={"start": {"layers": layers, "forward": forward}})
+    with pytest.warns(UserWarning, match="Dropout is left out"):
+        changed = load_petab(path)
+    network = changed.model.predictors["start"]
+    assert jax.tree.structure(network.reinitialized(key=jr.key(0))) == jax.tree.structure(network)
+    assert not any(jax.tree.leaves(changed.trainable["start"]))
+    np.testing.assert_allclose(
+        network(np.asarray([0.4])),
+        load_petab(_write(tmp_path)).model.predictors["start"](np.asarray([0.4])),
+        rtol=1e-6,
+    )
 
 
 def test_predictors_follow_the_parameter_table(problem):
@@ -425,9 +472,31 @@ def test_log_normal_noise(tmp_path):
             "nothing defines 'gone'",
         ),
         (
-            {"networks": {"rate": {"layers": [{"layer_id": "c", "layer_type": "Conv1d"}]}}},
+            {"networks": {"rate": {"layers": [{"layer_id": "c", "layer_type": "BatchNorm1d"}]}}},
             UnsupportedPetabError,
-            "not Conv1d",
+            "BatchNorm1d is not read: its output",
+        ),
+        (
+            {
+                "networks": {
+                    "rate": {
+                        "layers": [
+                            {
+                                "layer_id": "c",
+                                "layer_type": "MaxPool1d",
+                                "args": {"kernel_size": 2, "ceil_mode": True},
+                            }
+                        ]
+                    }
+                }
+            },
+            UnsupportedPetabError,
+            "MaxPool1d with ceil_mode=True",
+        ),
+        (
+            {"tables": ARRAY_TABLES},
+            ValueError,
+            "no array file has the network input 'start_temp'",
         ),
         ({"config": {"format_version": 1}}, UnsupportedPetabError, "only 2.x"),
         (

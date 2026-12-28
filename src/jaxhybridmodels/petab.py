@@ -49,6 +49,8 @@ import jax.tree_util as jtu
 import numpy as np
 from jaxtyping import Array
 
+from jaxhybridmodels import _petab_layers
+from jaxhybridmodels._petab_layers import TorchLayer
 from jaxhybridmodels.data import BucketPayload, ChannelObs, Dataset, make_dataset, make_experiment
 from jaxhybridmodels.model import HybridModel
 from jaxhybridmodels.objective import Objective
@@ -97,7 +99,7 @@ _FUNCTIONS: dict[str, Callable[..., Array]] = {
     "exp": jnp.exp,
     "sin": jnp.sin,
     "cos": jnp.cos,
-    "flatten": lambda x, start_dim=0: x.reshape(*x.shape[:start_dim], -1),
+    "flatten": _petab_layers.flatten,
     "cat": lambda xs, dim=0: jnp.concatenate(xs, axis=dim),
 }
 """PyTorch function name to its JAX equivalent, called with PyTorch's keywords.
@@ -112,7 +114,8 @@ _IGNORED_KEYWORDS = frozenset({"inplace", "_stacklevel", "dtype"})
 class GraphNetwork(Predictor):
     """A network described by a PEtab SciML YAML file, held as Equinox layers.
 
-    ``layers`` maps each layer's id to an ``eqx.nn.Linear``. The rest is the
+    ``layers`` maps each layer's id to an ``eqx.nn.Linear``, or for any other kind
+    to a module holding its ``weights`` under PyTorch's names. The rest is the
     static list of operations that joins them. Called with one array per
     network input, usually one vector, it returns the network's output.
 
@@ -120,7 +123,7 @@ class GraphNetwork(Predictor):
     ``model.predictors``.
     """
 
-    layers: dict[str, eqx.nn.Linear]
+    layers: dict[str, eqx.nn.Linear | TorchLayer]
     graph: tuple[_Node, ...] = eqx.field(static=True)
 
     def __call__(self, *inputs: Array) -> Any:
@@ -134,7 +137,7 @@ class GraphNetwork(Predictor):
             if node.op == "output":
                 return args[0]
             if node.op == "call_module":
-                values[node.name] = self.layers[node.target](*args)
+                values[node.name] = _apply(self.layers[node.target], args)
             else:
                 values[node.name] = _FUNCTIONS[node.target](*args, **dict(node.kwargs))
         raise ValueError("The network's forward list has no output")
@@ -148,16 +151,30 @@ class GraphNetwork(Predictor):
         """
         keys = jr.split(key, len(self.layers))
         layers = {
-            name: eqx.nn.Linear(
-                layer.in_features,
-                layer.out_features,
-                use_bias=layer.use_bias,
-                dtype=layer.weight.dtype,
-                key=layer_key,
-            )
+            name: _fresh_layer(layer, layer_key)
             for (name, layer), layer_key in zip(self.layers.items(), keys, strict=True)
         }
         return eqx.tree_at(lambda network: network.layers, self, layers)
+
+
+def _fresh_layer(layer: eqx.nn.Linear | TorchLayer, key: Array) -> eqx.nn.Linear | TorchLayer:
+    if isinstance(layer, TorchLayer):
+        return layer.reinitialized(key=key)
+    return eqx.nn.Linear(
+        layer.in_features,
+        layer.out_features,
+        use_bias=layer.use_bias,
+        dtype=layer.weight.dtype,
+        key=key,
+    )
+
+
+def _apply(layer: eqx.nn.Linear | TorchLayer, args: Sequence[Any]) -> Any:
+    """Call a layer. A PyTorch ``Linear`` maps the last axis, whatever comes before it."""
+    if isinstance(layer, TorchLayer) or args[0].ndim < 2:
+        return layer(*args)
+    x = args[0]
+    return jax.vmap(layer)(x.reshape(-1, x.shape[-1])).reshape(*x.shape[:-1], -1)
 
 
 @dataclass(frozen=True)
@@ -182,35 +199,67 @@ def _hashable(arg: Any) -> Any:
     return tuple(_hashable(item) for item in arg) if isinstance(arg, list | tuple) else arg
 
 
+def _read_layer(
+    where: str, kind: str, args: Mapping[str, Any], found: Mapping[str, Any]
+) -> eqx.nn.Linear | TorchLayer:
+    """One layer with the weights ``found`` for it, checked against the shapes in the file."""
+
+    def weight(part: str, shape: tuple[int, ...]) -> Array:
+        if part not in found:
+            raise ValueError(f"{where}: no {part} in the array files")
+        value = jnp.asarray(found[part], dtype=float)
+        if value.shape != shape:
+            raise ValueError(
+                f"{where}: {part} has shape {value.shape}; the network file says {shape}"
+            )
+        return value
+
+    if kind == "Linear":
+        inside, outside = int(args["in_features"]), int(args["out_features"])
+        linear = eqx.nn.Linear(
+            inside,
+            outside,
+            use_bias=bool(args.get("bias", True)),
+            key=jax.random.key(0),
+        )
+        linear = eqx.tree_at(lambda m: m.weight, linear, weight("weight", (outside, inside)))
+        if linear.use_bias:
+            linear = eqx.tree_at(lambda m: m.bias, linear, weight("bias", (outside,)))
+        return linear
+    if not _petab_layers.known(kind):
+        reason = (
+            ": its output for one experiment would depend on the others in the batch"
+            if kind.startswith("BatchNorm")
+            else ""
+        )
+        raise UnsupportedPetabError(f"{where}: {kind} is not read{reason}")
+    refused = _petab_layers.refused_option(kind, args)
+    if refused is not None:
+        raise UnsupportedPetabError(f"{where}: {kind} with {refused} is not read")
+    if kind in _petab_layers.DROPOUT:
+        warnings.warn(
+            f"load_petab: {where}: {kind} is left out, as in a trained network; the likelihood "
+            "has no random part",
+            UserWarning,
+            stacklevel=2,
+        )
+    shapes = _petab_layers.weight_shapes(kind, args)
+    return TorchLayer(
+        weights={part: weight(part, shape) for part, shape in shapes.items()},
+        kind=kind,
+        args=tuple(sorted((str(k), _hashable(v)) for k, v in args.items())),
+    )
+
+
 def _read_network(spec: Mapping[str, Any], arrays: Mapping[str, Mapping[str, Any]]) -> GraphNetwork:
     """Build a network from its parsed YAML and its ``{layer: {name: array}}`` weights."""
     name = spec["nn_model_id"]
-    layers: dict[str, eqx.nn.Linear] = {}
+    layers: dict[str, eqx.nn.Linear | TorchLayer] = {}
     for layer in spec.get("layers") or ():
         layer_id, kind, args = layer["layer_id"], layer["layer_type"], layer.get("args") or {}
-        if kind != "Linear":
-            raise UnsupportedPetabError(
-                f"network {name!r}, layer {layer_id!r}: only Linear layers are read, not {kind}"
-            )
-        use_bias = bool(args.get("bias", True))
-        linear = eqx.nn.Linear(
-            int(args["in_features"]),
-            int(args["out_features"]),
-            use_bias=use_bias,
-            key=jax.random.key(0),
+        layers[layer_id] = _read_layer(
+            f"network {name!r}, layer {layer_id!r}", kind, args, arrays.get(layer_id, {})
         )
-        found = arrays.get(layer_id, {})
-        for part in ("weight", "bias") if use_bias else ("weight",):
-            if part not in found:
-                raise ValueError(f"network {name!r}: no {part} for layer {layer_id!r}")
-            value, expected = jnp.asarray(found[part], dtype=float), getattr(linear, part).shape
-            if value.shape != expected:
-                raise ValueError(
-                    f"network {name!r}, layer {layer_id!r}: {part} has shape {value.shape}; "
-                    f"the network file says {expected}"
-                )
-            linear = eqx.tree_at(lambda m, part=part: getattr(m, part), linear, value)
-        layers[layer_id] = linear
 
     nodes = []
     for entry in spec["forward"]:
@@ -344,10 +393,22 @@ def _read_sbml(path: Path) -> _Sbml:
 
 @dataclass(frozen=True, eq=False, repr=False)
 class _NetworkUse:
-    """How the tables wire one network: its input names and whether it runs before the solve."""
+    """How the tables wire one network: its inputs and whether it runs before the solve.
 
-    inputs: tuple[tuple[str, ...], ...]
+    An input is the names of its elements, or one name for an array read from a file.
+    """
+
+    inputs: tuple[tuple[str, ...] | str, ...]
     static: bool
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """Every name the inputs are read from."""
+        return tuple(
+            name
+            for group in self.inputs
+            for name in ((group,) if isinstance(group, str) else group)
+        )
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -374,14 +435,15 @@ class _Tables:
     outputs: Mapping[str, tuple[str, int, int]]
     hybridized: Mapping[str, _Formula]
     cases: Mapping[str, _Cases]
+    arrays: Mapping[str, np.ndarray[Any, Any]]
+    """Network inputs from array files, ``[C, ...]``; the covariate ``<name>.case`` picks one."""
     moving: frozenset[str] = field(default_factory=frozenset)
     """Names whose value changes along a trajectory."""
 
     def names_in(self, name: str) -> tuple[str, ...]:
         """The names ``name`` is computed from, one step back."""
         if name in self.outputs:
-            use = self.networks[self.outputs[name][0]]
-            return tuple(entry for group in use.inputs for entry in group)
+            return self.networks[self.outputs[name][0]].names
         if name in self.hybridized:
             return self.hybridized[name].names
         if name in self.cases:
@@ -445,6 +507,8 @@ class _Scope:
         if name in tables.outputs:
             network, argument, index = tables.outputs[name]
             return self._run(network)[argument][index]
+        if name in tables.arrays:
+            return jnp.asarray(tables.arrays[name])[self.covariates[f"{name}.case"]]
         if name in tables.hybridized:
             return tables.hybridized[name](self)
         if name in tables.cases:
@@ -467,12 +531,14 @@ class _Scope:
         key = f"network {network}"
         if key not in self.values:
             inputs = [
-                jnp.stack([jnp.asarray(self(name), dtype=float) for name in group])
+                self(group)
+                if isinstance(group, str)
+                else jnp.stack([jnp.asarray(self(name), dtype=float) for name in group])
                 for group in self.tables.networks[network].inputs
             ]
             outputs = self.predictors[network](*inputs)
             groups = outputs if isinstance(outputs, tuple | list) else (outputs,)
-            self.values[key] = tuple(jnp.atleast_1d(group) for group in groups)
+            self.values[key] = tuple(jnp.ravel(group) for group in groups)
         return self.values[key]
 
     def _case(self, name: str) -> Any:
@@ -726,8 +792,7 @@ def load_petab(path: str | Path, *, solver: SolverConfig | None = None) -> Petab
     UnsupportedPetabError
         For a feature outside the importer's scope: SBML events, an experiment
         with more than one period or a pre-equilibration, steady-state
-        measurements, network layers other than ``Linear``, networks not given
-        as YAML, and inputs read from an array file.
+        measurements, batch normalisation, and networks not given as YAML.
     """
     path = Path(path)
     return _Reader(path).problem(SolverConfig() if solver is None else solver)
@@ -785,6 +850,48 @@ class _Reader:
                         into[layer] = {part: np.asarray(value) for part, value in parts.items()}
         return found
 
+    def _input_values(self) -> dict[str, dict[str, np.ndarray[Any, Any]]]:
+        """Every whole-array network input in the array files, ``{input: {conditions: array}}``."""
+        import h5py
+
+        found: dict[str, dict[str, np.ndarray[Any, Any]]] = {
+            name: {} for inputs in self.whole_inputs.values() for name in inputs.values()
+        }
+        for name in self.sciml.get("array_files") or ():
+            with h5py.File(self.root / name, "r") as file:
+                for target, values in (file.get("inputs") or {}).items():
+                    if target in found:
+                        found[target].update({key: np.asarray(v) for key, v in values.items()})
+        return found
+
+    def _input_arrays(self, runs: Sequence[_Run]) -> dict[str, np.ndarray[Any, Any]]:
+        """Each whole-array input's values, stacked, and which one each run uses.
+
+        The file names a value after the conditions it belongs to, joined by ``;``. The
+        name ``0`` is the value under every condition.
+        """
+        stacked = {}
+        for target, values in self.input_values.items():
+            if not values:
+                raise ValueError(f"no array file has the network input {target!r}")
+            keys = list(values)
+            if len({value.shape for value in values.values()}) > 1:
+                raise UnsupportedPetabError(f"input {target!r} has another shape per condition")
+            for run in runs:
+                chosen = [
+                    i
+                    for i, key in enumerate(keys)
+                    if key == "0" or set(_split(key)) & run.conditions
+                ]
+                if len(chosen) != 1:
+                    raise ValueError(
+                        f"input {target!r}: {len(chosen)} arrays apply to experiment "
+                        f"{run.name!r} among {keys}; one must"
+                    )
+                run.arrays[target] = chosen[0]
+            stacked[target] = np.stack([values[key] for key in keys]).astype(float)
+        return stacked
+
     # -- the problem ----------------------------------------------------------
 
     def problem(self, solver: SolverConfig) -> PetabProblem:
@@ -797,11 +904,13 @@ class _Reader:
         scalars = frozenset(name for name in predictors if name not in networks)
 
         observables = self._table(config.get("observable_files"))
+        self.input_values = self._input_values()
         experiments, cases = self._experiments(observables)
-        tables = _Tables(sbml, scalars, uses, self.outputs, hybridized, cases)
+        arrays = self._input_arrays(experiments)
+        tables = _Tables(sbml, scalars, uses, self.outputs, hybridized, cases, arrays)
         self._check_targets(tables)
         moving = frozenset(name for name in hybridized if tables.is_set_while_solving(name))
-        tables = _Tables(sbml, scalars, uses, self.outputs, hybridized, cases, moving)
+        tables = _Tables(sbml, scalars, uses, self.outputs, hybridized, cases, arrays, moving)
 
         return self._assemble(tables, predictors, trainable, observables, experiments, solver)
 
@@ -816,6 +925,7 @@ class _Reader:
     def _mapping(self) -> None:
         """Sort the mapping table into network inputs, outputs and parameters."""
         self.inputs: dict[str, dict[tuple[int, int], str]] = {}
+        self.whole_inputs: dict[str, dict[int, str]] = {}
         self.outputs: dict[str, tuple[str, int, int]] = {}
         self.weights: dict[str, tuple[str, tuple[str, ...]]] = {}
         for row in self._table(self.config.get("mapping_files")):
@@ -829,10 +939,13 @@ class _Reader:
             if match["kind"] == "parameters":
                 self.weights[name] = (network, tuple(rest))
                 continue
+            if len(rest) == 1 and match["kind"] == "inputs":
+                self.whole_inputs.setdefault(network, {})[int(rest[0])] = name
+                continue
             if len(rest) != 2:
                 raise UnsupportedPetabError(
-                    f"mapping {name!r} -> {entity!r}: whole-array inputs and outputs are not read; "
-                    "each must name one element, such as net1.inputs[0][0]"
+                    f"mapping {name!r} -> {entity!r}: whole-array outputs are not read; "
+                    "each must name one element, such as net1.outputs[0][0]"
                 )
             argument, index = int(rest[0]), int(rest[1])
             if match["kind"] == "inputs":
@@ -862,16 +975,26 @@ class _Reader:
         for name, (network, _, _) in self.outputs.items():
             if network not in networks:
                 raise ValueError(f"mapping {name!r} names the unknown network {network!r}")
-        hybridized = {
-            row["targetId"]: _formula(row["targetValue"])
-            for row in self._table(self.sciml.get("hybridization_files"))
-        }
+        hybridized = {}
+        whole = {name for inputs in self.whole_inputs.values() for name in inputs.values()}
+        for row in self._table(self.sciml.get("hybridization_files")):
+            target, value = row["targetId"], row["targetValue"]
+            if (value == "array") != (target in whole):
+                raise UnsupportedPetabError(
+                    f"hybridization {target!r} = {value!r}: a whole network input is read from "
+                    "an array file, with the value 'array', and only such an input is"
+                )
+            if value != "array":
+                hybridized[target] = _formula(value)
         return networks, uses, hybridized
 
-    def _input_names(self, network: str) -> tuple[tuple[str, ...], ...]:
-        by_position = self.inputs.get(network, {})
-        groups: list[tuple[str, ...]] = []
-        for argument in range(1 + max((a for a, _ in by_position), default=-1)):
+    def _input_names(self, network: str) -> tuple[tuple[str, ...] | str, ...]:
+        by_position, whole = self.inputs.get(network, {}), self.whole_inputs.get(network, {})
+        groups: list[tuple[str, ...] | str] = []
+        for argument in range(1 + max((*(a for a, _ in by_position), *whole), default=-1)):
+            if argument in whole:
+                groups.append(whole[argument])
+                continue
             size = 1 + max((i for a, i in by_position if a == argument), default=-1)
             missing = [i for i in range(size) if (argument, i) not in by_position]
             if missing or not size:
@@ -948,11 +1071,18 @@ class _Reader:
         conditions: dict[str, dict[str, str]] = {}
         for row in self._table(self.config.get("condition_files")):
             conditions.setdefault(row["conditionId"], {})[row["targetId"]] = row["targetValue"]
+        for values in self.input_values.values():
+            for key in values:
+                # A condition may do nothing but choose an array, and then has no rows.
+                for condition in _split(key):
+                    conditions.setdefault(condition, {})
         periods: dict[str, dict[float, dict[str, str]]] = {}
+        applied: dict[str, set[str]] = {}
         for row in self._table(self.config.get("experiment_files")):
             time, condition = float(row["time"]), row.get("conditionId", "")
             if condition and condition not in conditions:
                 raise ValueError(f"experiment {row['experimentId']!r}: no condition {condition!r}")
+            applied.setdefault(row["experimentId"], set()).add(condition)
             changes = periods.setdefault(row["experimentId"], {}).setdefault(time, {})
             changes.update(conditions.get(condition, {}))
         for name, period in periods.items():
@@ -995,7 +1125,7 @@ class _Reader:
                 if run.accepts(observable, time, overrides):
                     break
             else:
-                run = _Run(experiment, start, dict(settings))
+                run = _Run(experiment, start, dict(settings), applied.get(experiment, set()))
                 copies.append(run)
             run.add(observable, time, float(row["measurement"]), overrides)
 
@@ -1020,8 +1150,8 @@ class _Reader:
 
     def _check_targets(self, tables: _Tables) -> None:
         sbml = tables.sbml
-        placed = {name for use in tables.networks.values() for g in use.inputs for name in g}
-        known = {*sbml.states, *sbml.constants, *placed, *tables.cases}
+        placed = {name for use in tables.networks.values() for name in use.names}
+        known = {*sbml.states, *sbml.constants, *placed, *tables.cases, *tables.arrays}
         for name in tables.hybridized:
             if name in sbml.assigned:
                 raise UnsupportedPetabError(f"{name!r} is set by an SBML rule and by a network")
@@ -1039,7 +1169,7 @@ class _Reader:
             if any(tables.is_moving(n) for f in case.formulas or () if f for n in f.names):
                 raise UnsupportedPetabError(f"the condition value of {name!r} depends on the state")
         for network, use in tables.networks.items():
-            if use.static and any(tables.is_moving(name) for g in use.inputs for name in g):
+            if use.static and any(tables.is_moving(name) for name in use.names):
                 raise ValueError(
                     f"network {network!r} runs before the simulation, but an input depends on "
                     "the state or the time"
@@ -1094,6 +1224,7 @@ class _Reader:
                 case.covariate: _covariate(case, run.settings.get(name))
                 for name, case in tables.cases.items()
             }
+            | {f"{name}.case": i for name, i in run.arrays.items()}
             for run in runs
         ]
         experiments = []
@@ -1143,7 +1274,9 @@ class _Run:
     name: str
     start: float
     settings: dict[str, str]
+    conditions: set[str] = field(default_factory=set)
     measured: dict[str, dict[float, float]] = field(default_factory=dict)
+    arrays: dict[str, int] = field(default_factory=dict)
 
     def accepts(self, observable: str, time: float, overrides: Mapping[str, str]) -> bool:
         free = time not in self.measured.get(observable, {})
@@ -1197,11 +1330,15 @@ def _estimated(name: str, nominal: float, low: float, high: float) -> Parameter:
         raise ValueError(f"parameter {name!r}: {exc}") from exc
 
 
+def _weight(layer: Any, name: str) -> Any:
+    return layer.weights[name] if isinstance(layer, TorchLayer) else getattr(layer, name)
+
+
 def _weights_at(part: tuple[str, ...]) -> Callable[[Any], Any]:
     """Where a network's weights are: all of them, one layer, or one array of a layer."""
     if not part:
         return lambda network: network.layers
     layer, *array = part
     if array:
-        return lambda network: getattr(network.layers[layer], array[0])
+        return lambda network: _weight(network.layers[layer], array[0])
     return lambda network: network.layers[layer]

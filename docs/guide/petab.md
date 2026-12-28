@@ -103,16 +103,21 @@ inference = hm.inference.make_problem(
 ## What is not read
 
 These raise `UnsupportedPetabError`: SBML events, experiments with several periods or a
-pre-equilibration, steady-state measurements, network layers other than `Linear`,
-networks not given as YAML, and network inputs read from an array file. Priors and
-bounds on network weights are ignored with a warning.
+pre-equilibration, steady-state measurements, batch normalisation, and networks not
+given as YAML. Priors and bounds on network weights are ignored with a warning.
+
+Dropout layers are left out with a warning, as they are when a trained network is used.
+Every other layer in the format is read: `Linear`, `Bilinear`, `Conv`, `ConvTranspose`,
+`Flatten`, `LayerNorm`, `InstanceNorm` and the pooling layers, in 1, 2 or 3 dimensions.
 
 ## How it was checked
 
 Of the 26 import problems in the
-[PEtab SciML test suite](https://github.com/PEtab-dev/petab_sciml_testsuite), 24 load
-and match the reference log-likelihoods and gradients within the suite's tolerances. The other two read
-an image from an array file into a convolutional network and are refused.
+[PEtab SciML test suite](https://github.com/PEtab-dev/petab_sciml_testsuite), all load
+and match the reference log-likelihoods and gradients within the suite's tolerances.
+
+Layers were compared with PyTorch over strides, paddings, dilations and groups, and with
+the suite's network cases that have weights and no dropout or batch normalisation.
 
 Three problems from the PEtab SciML benchmark collection were compared at their nominal
 parameters, with the solver converged:
