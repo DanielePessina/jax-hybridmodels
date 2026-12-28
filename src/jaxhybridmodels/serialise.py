@@ -22,6 +22,11 @@
     configuration as the one saved; its array leaves are overwritten from
     the file.
 
+``save_dataset`` / ``load_dataset``
+    A ``Dataset`` alone, as one ``.npz`` file. It holds the experiments, not
+    the buckets, which ``load_dataset`` builds again. ``save(path, run,
+    data=data)`` writes one beside the model.
+
 The structural fingerprint exists because
 ``eqx.tree_deserialise_leaves`` raises a generic shape error when a
 template does not match. ``tree_structure`` shows a wrong container shape,
@@ -30,10 +35,11 @@ the per-leaf list shows a wrong leaf type (``MLPPredictor`` saved,
 
 What is not serialised
 ----------------------
-``simulate_fn``, ``state_to_output``, the ``Dataset``, and the trainable
-mask. The framework owns no builder registry that could re-import user
-code by name, so ``load`` takes them from the ``like`` model, which the
-caller builds with the same architecture and their own physics functions.
+``simulate_fn``, ``state_to_output`` and the trainable mask. The framework
+never imports user code by name, so ``load`` takes them from the ``like``
+model, which the caller builds with the same architecture and their own
+physics functions. The names of the functions are recorded, and ``load``
+warns when ``like`` has others.
 Dynamic imports inside a load helper fail in confusing ways.
 
 Callables
@@ -59,11 +65,21 @@ from typing import Any
 
 import equinox as eqx
 import jax
+import jax.numpy as jnp
 import jax.tree_util as jtu
 import numpy as np
 import optax
 
-from jaxhybridmodels.model import HybridModel
+from jaxhybridmodels._hooks import InitialStateSimulation
+from jaxhybridmodels.data import (
+    ChannelObs,
+    Data,
+    Dataset,
+    Experiment,
+    Signal,
+    make_dataset,
+)
+from jaxhybridmodels.model import HybridModel, _VectorFieldSimulation
 from jaxhybridmodels.objective import Objective
 from jaxhybridmodels.predictors.base import Predictor
 from jaxhybridmodels.results import FitHistory, FitResult, SavedRun
@@ -73,6 +89,7 @@ from jaxhybridmodels.training.optax import OptaxTrainingConfig, TrainingPhase
 
 _PREDICTORS_FILENAME = "predictors.eqx"
 _METADATA_FILENAME = "metadata.json"
+_DATASET_FILENAMES = {"data": "data.npz", "validation": "validation.npz"}
 
 
 def save_predictors(path: str | Path, predictors: Any) -> None:
@@ -103,6 +120,117 @@ def load_predictors(path: str | Path, *, like: Any) -> Any:
     """
     path = Path(path)
     return eqx.tree_deserialise_leaves(path, like)
+
+
+def save_dataset(path: str | Path, dataset: Dataset) -> None:
+    """Write ``dataset`` to ``path`` as one compressed ``.npz`` file.
+
+    Every experiment is stored as it was given: covariates, :class:`Signal`
+    logs, channels the dataset does not output, ``t0`` and ``exp_id``, in the
+    precision it has. NumPy alone can read the file: the entries are named like
+    ``experiments/0/channels/conc/values``, and ``index`` is a JSON string
+    describing the rest. Nothing in it is pickled.
+    """
+    if not dataset.experiments:
+        raise ValueError("save_dataset: the dataset has no experiments; build it with make_dataset")
+    arrays: dict[str, Any] = {}
+    described = []
+    for i, exp in enumerate(dataset.experiments):
+        at = f"experiments/{i}"
+        arrays[f"{at}/y0"] = np.asarray(exp.y0)
+        signals = {}
+        for name, value in exp.covariates.items():
+            if isinstance(value, Signal):
+                signals[name] = {"kind": value.kind, "stops": value.stops}
+                arrays[f"{at}/signals/{name}/ts"] = np.asarray(value.ts)
+                arrays[f"{at}/signals/{name}/values"] = np.asarray(value.values)
+            else:
+                arrays[f"{at}/covariates/{name}"] = np.asarray(value)
+        for name, obs in exp.channels.items():
+            for field in ("ts", "values", "variance"):
+                arrays[f"{at}/channels/{name}/{field}"] = np.asarray(getattr(obs, field))
+        described.append(
+            {
+                "exp_id": exp.exp_id,
+                "t0": None if exp.t0 is None else float(exp.t0),
+                "covariates": list(exp.covariates),
+                "signals": signals,
+                "channels": list(exp.channels),
+            }
+        )
+    index = {
+        "format": 1,
+        "x64": bool(jax.config.read("jax_enable_x64")),
+        "output_channel_names": list(dataset.output_channel_names),
+        "max_buckets": dataset._max_buckets,
+        "experiments": described,
+    }
+    arrays["index"] = np.asarray(json.dumps(index))
+    # An open file, since NumPy adds ".npz" to a path that lacks it.
+    with Path(path).open("wb") as f:
+        np.savez_compressed(f, **arrays)
+
+
+def load_dataset(path: str | Path) -> Dataset:
+    """Read back a dataset written by :func:`save_dataset`.
+
+    The buckets are built again from the experiments, as ``make_dataset`` built
+    them, under the same ``max_buckets``. Data saved with ``jax_enable_x64`` on
+    and read with it off is rounded to float32, with a ``RuntimeWarning``.
+    """
+    with np.load(Path(path), allow_pickle=False) as f:
+        if "index" not in f.files:
+            raise ValueError(f"load_dataset: {path} was not written by save_dataset")
+        index = json.loads(str(f["index"]))
+        if index["format"] != 1:
+            raise ValueError(
+                f"load_dataset: {path} has format {index['format']}, written by a newer "
+                "version of jax-hybridmodels"
+            )
+        if index["x64"] and not jax.config.read("jax_enable_x64"):
+            warnings.warn(
+                "load_dataset: the data were saved in float64 (jax_enable_x64 on) and are "
+                "read back in float32, which rounds every value",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        experiments = [
+            _read_experiment(f, f"experiments/{i}", saved)
+            for i, saved in enumerate(index["experiments"])
+        ]
+    return make_dataset(
+        experiments,
+        output_channel_names=index["output_channel_names"],
+        max_buckets=index["max_buckets"],
+    )
+
+
+def _read_experiment(arrays: Any, at: str, saved: dict[str, Any]) -> Experiment:
+    """One experiment from the entries under ``at``."""
+    covariates: dict[str, Any] = {}
+    for name in saved["covariates"]:
+        if name in saved["signals"]:
+            covariates[name] = Signal(
+                arrays[f"{at}/signals/{name}/ts"],
+                arrays[f"{at}/signals/{name}/values"],
+                **saved["signals"][name],
+            )
+        else:
+            covariates[name] = jnp.asarray(arrays[f"{at}/covariates/{name}"])
+    return Experiment(
+        covariates=covariates,
+        y0=jnp.asarray(arrays[f"{at}/y0"]),
+        channels={
+            name: ChannelObs(
+                ts=arrays[f"{at}/channels/{name}/ts"],
+                values=arrays[f"{at}/channels/{name}/values"],
+                variance=arrays[f"{at}/channels/{name}/variance"],
+            )
+            for name in saved["channels"]
+        },
+        exp_id=saved["exp_id"],
+        t0=saved["t0"],
+    )
 
 
 def _callable_path(value: Any) -> str:
@@ -291,6 +419,42 @@ def _describe_predictors(predictors: Any) -> dict[str, Any]:
     }
 
 
+def _describe_functions(model: HybridModel) -> dict[str, str]:
+    """The import path of each function the user wrote, for a check on load."""
+
+    def name(fn: Any) -> str:
+        # An instance, such as a functools.partial, is known by its class.
+        return _callable_path(fn if hasattr(fn, "__qualname__") else type(fn))
+
+    simulate = model.simulate_fn
+    functions = {"state_to_output": name(model.state_to_output)}
+    if isinstance(simulate, InitialStateSimulation):
+        functions["initial_state_fn"] = name(simulate.initial_state_fn)
+        simulate = simulate.simulate_fn
+    if isinstance(simulate, _VectorFieldSimulation):
+        functions["vector_field"] = name(simulate.vector_field)
+    else:
+        functions["simulate_fn"] = name(simulate)
+    return functions
+
+
+def _function_changes(saved: dict[str, str], current: dict[str, str]) -> list[str]:
+    """The functions whose own names differ.
+
+    The module is ignored: a script run directly is ``__main__`` and has its own
+    name when it is imported.
+    """
+
+    def own(path: str | None) -> str | None:
+        return None if path is None else path.rpartition(".")[2]
+
+    return [
+        f"{role} {saved.get(role)} -> {current.get(role)}"
+        for role in sorted(saved.keys() | current.keys())
+        if own(saved.get(role)) != own(current.get(role))
+    ]
+
+
 # The config classes ``save`` accepts, by the tag written to metadata.
 _CONFIG_TYPES: dict[str, type] = {
     "optax": OptaxTrainingConfig,
@@ -347,6 +511,8 @@ def save(
     *,
     config: OptaxTrainingConfig | EvosaxTrainingConfig | None = None,
     objective: Objective | None = None,
+    data: Data | None = None,
+    validation: Data | None = None,
     extras: dict[str, Any] | None = None,
 ) -> None:
     """Write a model, or a fit with its history, to the directory ``path``.
@@ -355,16 +521,22 @@ def save(
     ``FitResult`` also saves its ``history``, ``best_step`` and
     ``stop_reason``. ``config`` and ``objective`` record how the model was
     trained, and ``extras`` is any JSON-encodable dict of your own.
+    ``data`` and ``validation`` store the experiments themselves, as a
+    ``Dataset`` or a list, so the run can be scored or refitted later.
     Read it back with :func:`load`.
 
     Layout written
     --------------
     ``path/predictors.eqx``
         Binary leaves of the predictors pytree (``save_predictors`` output).
+    ``path/data.npz``, ``path/validation.npz``
+        The datasets, when given (``save_dataset`` output).
     ``path/metadata.json``
         ``timestamp`` (UTC, ISO 8601), ``version``, ``predictors`` (the
         structural fingerprint ``load`` checks ``like`` against),
         ``output_channel_names``, ``solver`` (``SolverConfig.to_dict()``),
+        ``functions`` (the names of your functions), ``datasets`` (which of the
+        two were given),
         ``config`` (``{"kind": "optax" | "evosax", "fields": {...}}``),
         ``objective``, ``history`` (every ``FitHistory`` series),
         ``best_step``, ``stop_reason`` and ``extras``. Callables are
@@ -379,6 +551,11 @@ def save(
         model, result = run, None
     else:
         raise TypeError(f"save: run must be a HybridModel or FitResult; got {type(run).__name__}")
+    datasets = {
+        name: model._dataset(given, "save")
+        for name, given in (("data", data), ("validation", validation))
+        if given is not None
+    }
     # The metadata is built before anything is written, so a value that
     # cannot be encoded fails without leaving a half-written directory.
     metadata: dict[str, Any] = {
@@ -390,6 +567,9 @@ def save(
         "output_channel_names": list(model.output_channel_names),
         "x64": bool(jax.config.read("jax_enable_x64")),
         "solver": _solver_metadata(model.solver),
+        "functions": _describe_functions(model),
+        # load goes by this, so a file left by an earlier save is not read.
+        "datasets": sorted(datasets),
         "config": _serialise_config(config) if config is not None else None,
         "objective": _serialise_objective(objective) if objective is not None else None,
         "history": _serialise_history(result.history) if result is not None else None,
@@ -406,6 +586,8 @@ def save(
     directory = Path(path)
     directory.mkdir(parents=True, exist_ok=True)
     save_predictors(directory / _PREDICTORS_FILENAME, model.predictors)
+    for name, dataset in datasets.items():
+        save_dataset(directory / _DATASET_FILENAMES[name], dataset)
     (directory / _METADATA_FILENAME).write_text(encoded)
 
 
@@ -564,7 +746,8 @@ def load(path: str | Path, *, like: HybridModel) -> SavedRun:
     solver record holds class names only (constructor arguments such as
     ``RecursiveCheckpointAdjoint(checkpoints=7)`` are not kept), so
     ``like.solver`` is used as is, with a ``RuntimeWarning`` when it
-    differs from the record.
+    differs from the record. The functions' names are checked in the same way;
+    a changed body under the same name is not noticed.
 
     Raises ``ValueError`` when the saved package version differs from the
     installed one, when ``like`` does not match the saved predictors or
@@ -635,6 +818,23 @@ def load(path: str | Path, *, like: HybridModel) -> SavedRun:
             stacklevel=2,
         )
 
+    changed = (
+        _function_changes(metadata["functions"], _describe_functions(like))
+        if "functions" in metadata
+        else []
+    )
+    if changed:
+        warnings.warn(
+            f"load: like uses other functions than the saved run: {'; '.join(changed)}. "
+            "Ignore this if you only renamed them",
+            RuntimeWarning,
+            stacklevel=2,
+        )
+
+    datasets = {
+        name: load_dataset(directory / _DATASET_FILENAMES[name])
+        for name in metadata.get("datasets", ())
+    }
     model = like.with_predictors(
         load_predictors(directory / _PREDICTORS_FILENAME, like=like.predictors)
     )
@@ -656,12 +856,16 @@ def load(path: str | Path, *, like: HybridModel) -> SavedRun:
         config=_build_training_config(metadata.get("config")),
         objective=_build_objective(metadata.get("objective")),
         extras=metadata.get("extras", {}),
+        data=datasets.get("data"),
+        validation=datasets.get("validation"),
     )
 
 
 __all__ = [
     "load",
+    "load_dataset",
     "load_predictors",
     "save",
+    "save_dataset",
     "save_predictors",
 ]

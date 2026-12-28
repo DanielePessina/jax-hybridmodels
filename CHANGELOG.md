@@ -4,6 +4,11 @@
 
 ### Added
 
+- `save_dataset` and `load_dataset` store a `Dataset` in one `.npz` file, and
+  `save(..., data=, validation=)` keeps the data beside the model, back as `run.data`
+  and `run.validation`.
+- `save` records the names of the model's functions, and `load` warns when `like` uses
+  others.
 - `SolverConfig(batch_size=)` caps how many experiments are solved at once, in fits,
   validation, prediction and inference, for data that do not fit in memory together.
   The loss still covers every experiment, so results change only by rounding.

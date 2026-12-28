@@ -16,6 +16,7 @@ import numpy as np
 from jaxtyping import Array
 
 if TYPE_CHECKING:
+    from jaxhybridmodels.data import Dataset
     from jaxhybridmodels.model import HybridModel
     from jaxhybridmodels.objective import Objective
     from jaxhybridmodels.training.evosax import EvosaxTrainingConfig
@@ -256,6 +257,7 @@ class SavedRun:
     an lr schedule) cannot be rebuilt, so it comes back as the raw dict
     with each callable as ``{"__callable__": "module.qualname"}``; rebind
     those fields yourself. ``extras`` is the dict passed to ``save``.
+    ``data`` and ``validation`` are the datasets passed to ``save``, or None.
     """
 
     model: HybridModel
@@ -267,6 +269,8 @@ class SavedRun:
     extras: dict[str, Any]
     measured_loss: float | None = None
     measured_validation: float | None = None
+    data: Dataset | None = None
+    validation: Dataset | None = None
 
     def summary(self, data: Any = None) -> str:
         """The report :meth:`FitResult.summary` gives, for a run read back from disk."""

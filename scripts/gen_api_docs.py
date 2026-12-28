@@ -228,6 +228,8 @@ PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "save",
             "load",
             "SavedRun",
+            "save_dataset",
+            "load_dataset",
             "save_predictors",
             "load_predictors",
         ),
@@ -885,7 +887,9 @@ PAGE_INTROS: dict[str, str] = {
         "`simulate_fn` and `state_to_output`, which are code and are not "
         "saved. [`save_predictors`](#save_predictors) / "
         "[`load_predictors`](#load_predictors) do the same for a bare "
-        "predictor tree."
+        "predictor tree.\n\n"
+        "[`save_dataset`](#save_dataset) / [`load_dataset`](#load_dataset) store "
+        "the experiments of a `Dataset` in one `.npz` file and need no template."
     ),
     "ui": (
         "Training UIs are protocols implemented by `RichTrainingUI` / "
