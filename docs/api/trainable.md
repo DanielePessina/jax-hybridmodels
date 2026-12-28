@@ -2,7 +2,7 @@
 
 Trainability is a boolean pytree mask with the structure of the predictors. Training partitions the predictors on it once and optimises only the `True` leaves.
 
-[`trainable_mask`](#trainable_mask) builds the default mask (every inexact-array leaf except `Constant`s and scalers). [`freeze_mask`](#freeze_mask) is what `fit(freeze=...)` calls: it sets the leaves matched by paths, classes or predicates to `False`, on top of an optional `mask=`. Pass its result as `fit(trainable=...)` when `freeze=` is not enough.
+[`trainable_mask`](#trainable_mask) builds the default mask (every inexact-array leaf except `Constant`s, `Frozen` networks and scalers). [`freeze_mask`](#freeze_mask) is what `fit(freeze=...)` calls: it sets the leaves matched by paths, classes or predicates to `False`, on top of an optional `mask=`. Pass its result as `fit(trainable=...)` when `freeze=` is not enough.
 
 ## Quick links
 
@@ -51,8 +51,8 @@ trainable_mask(
 Build a boolean mask matching the structure of ``predictors``.
 
 Applies ``predicate`` to parameter leaves, returning a tree of the same
-shape whose leaves are ``bool``. ``Constant`` subtrees are always
-fixed. ``BoundScaler`` subtrees are fixed unless ``train_scalers`` is
+shape whose leaves are ``bool``. ``Constant`` and ``Frozen``
+subtrees are always fixed. ``BoundScaler`` subtrees are fixed unless ``train_scalers`` is
 set: a trainable temperature moves gradient between the scaler and the
 inner network and tends to slow convergence. Both optimisers take the
 result unchanged.
@@ -112,7 +112,7 @@ wrong experiment rather than a wrong program.
     base = trainable_mask(predictors, train_scalers=True)
     mask = freeze_mask(predictors, "offset", mask=base)
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/trainable.py#L152)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/trainable.py#L154)</small>
 
 ---
 
@@ -132,4 +132,4 @@ Number of trainable scalar parameters ``mask`` selects in ``predictors``.
 sizes of every leaf the mask marks ``True``. Useful for reporting the
 effective search dimension before a run, say to check an Evosax budget.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/trainable.py#L214)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/trainable.py#L216)</small>

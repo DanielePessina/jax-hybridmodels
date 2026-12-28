@@ -127,6 +127,7 @@ if TYPE_CHECKING:
         BoundedPredictor,
         BoundScaler,
         Constant,
+        Frozen,
         KANPredictor,
         MLPPredictor,
         NeuralNPolynomial,
@@ -167,6 +168,7 @@ _EXPORTS: dict[str, str] = {
     # Predictors.
     "Parameter": "jaxhybridmodels.predictors",
     "Constant": "jaxhybridmodels.predictors",
+    "Frozen": "jaxhybridmodels.predictors",
     "BoundedPredictor": "jaxhybridmodels.predictors",
     "BoundScaler": "jaxhybridmodels.predictors",
     "Predictor": "jaxhybridmodels.predictors",
@@ -249,6 +251,7 @@ __all__: list[str] = [
     "ExperimentPrediction",
     "Parameter",
     "Constant",
+    "Frozen",
     "BoundedPredictor",
     "BoundScaler",
     "Predictor",

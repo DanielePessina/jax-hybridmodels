@@ -241,7 +241,7 @@ What gets redrawn:
 - A `Parameter` with two finite bounds gets a random value across the middle
   of its box. One without keeps its starting value, since there is no range
   to draw from.
-- `Constant` leaves are never re-initialised, and frozen leaves go back to
+- `Constant` and `Frozen` leaves are never re-initialised, and frozen leaves go back to
   their given values after each redraw, so a restart cannot leave a frozen
   array at random values. To compare different frozen arrays, build a model
   for each.
@@ -359,7 +359,7 @@ freezes a different half of the predictors in each fit.
 ## Freezing leaves
 
 The default mask, `trainable_mask(predictors)`, trains floating-point
-arrays and freezes `Constant` values and `BoundScaler` temperatures.
+arrays and freezes `Constant` values, `Frozen` networks and `BoundScaler` temperatures.
 `freeze=` on `fit` holds more fixed. Each entry is a dotted path, a module
 class, or a predicate on modules:
 

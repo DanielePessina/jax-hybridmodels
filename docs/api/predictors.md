@@ -9,6 +9,7 @@ A predictor is an Equinox module with an `Array → Array` call signature. [`Bou
 - [`BoundedPredictor`](#boundedpredictor)
 - [`Parameter`](#parameter)
 - [`Constant`](#constant)
+- [`Frozen`](#frozen)
 - [`MLPPredictor`](#mlppredictor)
 - [`KANPredictor`](#kanpredictor)
 - [`NeuralNPolynomial`](#neuralnpolynomial)
@@ -48,7 +49,7 @@ standard-normal sample, which skews any considered init scheme.
 Do not subclass to add bound handling or named inputs.
 ``BoundedPredictor`` supplies both by composition.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L72)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L73)</small>
 
 ---
 
@@ -155,7 +156,7 @@ slow convergence.
 | `edge_eps` | `float` | Static. Half-width of the band at each end of ``[0, 1]`` outside which ``to_latent`` continues linearly instead of running into the squash inverse's pole. Also sets the continuation slope (roughly ``1 / edge_eps``). For a one-sided bound there is no unit interval, so it is a distance from the bound in the value's own units: ``to_latent`` is exact only beyond ``edge_eps`` of the edge. ``Parameter`` uses the exact inverse and is not affected. |
 | `saturation_knee` | `float` | Static. The knee. Defaults to the squash's own value, which for sigmoid is ``2.944`` (``logit(0.95)``), the outer 5% of the box. Do not share one number across transforms: 2.944 is 12.7% from the bound on softsign, which would charge 2.7x too hard. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L192)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L258)</small>
 
 <a id="boundscalerfrom_latent"></a>
 
@@ -171,7 +172,7 @@ Squash ``z / temperature`` into ``(0, 1)``, affine rescale onto the
 warped box, then unwarp. The result is finite and inside the box for
 any finite ``z``, so this direction needs no guard.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L665)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L731)</small>
 
 <a id="boundscalerinput_violation"></a>
 
@@ -192,7 +193,7 @@ pass finite and differentiable near the box, this term supplies a
 restoring force that keeps working far outside it. Pure, so the
 caller decides whether and where to pay for it.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L592)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L658)</small>
 
 <a id="boundscalerlatent_at_position"></a>
 
@@ -206,7 +207,7 @@ The latent of component ``i`` whose `squash_position` is ``position``.
 
 Its exact inverse. An unbounded component has no such map.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L520)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L586)</small>
 
 <a id="boundscalersaturation"></a>
 
@@ -237,7 +238,7 @@ bound is ``edge + softplus(z / T)``, which near its edge behaves like
 parametrisation whose relative slope stays 1, so a small value there
 is not stuck and costs nothing.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L623)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L689)</small>
 
 <a id="boundscalerscale_inputs"></a>
 
@@ -252,7 +253,7 @@ Normalise network inputs: finite intervals map to latent, open ones pass through
 A one-sided input bound says where the input may go, not what scale
 it has, so the network sees such an input unchanged.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L674)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L740)</small>
 
 <a id="boundscalersquash_position"></a>
 
@@ -273,7 +274,7 @@ never reads as one. An unbounded value is 0.5. Near 0 or 1 the
 value's gradient vanishes, whatever its physical scale or warp: that
 is what "pinned" means for inference.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L490)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L556)</small>
 
 <a id="boundscalerto_latent"></a>
 
@@ -307,7 +308,7 @@ sees no kink.
 The continuation reports direction, not magnitude. Pair it with
 `input_violation` when an input can leave its box.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L536)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L602)</small>
 
 ---
 
@@ -405,7 +406,7 @@ predictor always describes its own input contract.
 | `inner` | `Predictor` | Trainable Array -> Array module operating in latent space. |
 | `out_scaler` | `BoundScaler` | Maps the inner network's latent output back to physical units. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L796)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L862)</small>
 
 <a id="boundedpredictorreinitialized"></a>
 
@@ -428,7 +429,7 @@ own init scheme rather than leaf-level normal sampling. The scalers
 hold bound geometry, not learned state, so a restart has no reason
 to touch them.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L1001)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L1067)</small>
 
 ---
 
@@ -469,7 +470,7 @@ without clipping.
     rate = Parameter(0.1, bounds=(0.0, None))
     rate.value  # Array(0.1)
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L694)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L760)</small>
 
 <a id="parameterreinitialized"></a>
 
@@ -488,7 +489,7 @@ softplus (or log) distance from one endpoint, so a standard-normal draw
 would replace a rate of 5000 with something near 1 and lose the
 starting value the user chose. The scaler is left untouched.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L774)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L840)</small>
 
 <a id="parametervalue"></a>
 
@@ -496,7 +497,7 @@ starting value the user chose. The scaler is left untouched.
 
 Current value in physical units, with the shape given at construction.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L769)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L835)</small>
 
 ---
 
@@ -523,7 +524,7 @@ leave constants unchanged.
     damping = Constant(0.0)
     damping.value  # Array(0.)
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L145)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L146)</small>
 
 <a id="constantreinitialized"></a>
 
@@ -535,7 +536,78 @@ reinitialized(self, *, key: 'Array') -> 'Constant'
 
 Keep fixed values unchanged when restarting a model.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L170)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L171)</small>
+
+---
+
+<a id="frozen"></a>
+
+### `Frozen`
+
+<small>`from jaxhybridmodels.predictors import Frozen` &nbsp;·&nbsp; also re-exported as `jaxhybridmodels.Frozen`</small>
+
+```python
+Frozen(module: 'Any') -> 'None'
+```
+
+A network that is part of the model but is not trained.
+
+Wraps any callable ``eqx.Module``: one of this package's predictors, or a
+plain Equinox network trained elsewhere and read with Equinox's own
+functions. Calling it calls the network. The default training mask and
+restarts leave every weight as it was given, as they do for
+[`Constant`](/api/predictors#constant), so there is no ``freeze=`` to remember at each fit.
+
+It goes wherever a predictor does: as an entry of ``predictors``, as the
+``inner`` of a [`BoundedPredictor`](/api/predictors#boundedpredictor), or around one layer of a larger
+network, to fine-tune the rest. To train it again, put ``frozen.module``
+back in its place.
+
+A network with dropout or batch normalisation needs
+``eqx.nn.inference_mode`` before it is wrapped.
+
+**Examples**
+
+::
+
+    network = eqx.nn.MLP(2, 1, width_size=32, depth=2, key=key)
+    network = eqx.tree_deserialise_leaves("rate.eqx", network)
+    rate = BoundedPredictor(
+        inner=Frozen(network),
+        input_keys=("temp", "conc"),
+        input_bounds=[(280.0, 360.0), (0.0, 2.0)],
+        output_bounds=(0.0, 5.0),
+    )
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L176)</small>
+
+<a id="frozenin_size"></a>
+
+#### `Frozen.in_size`
+
+The network's own ``in_size``, or None when it does not say.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L220)</small>
+
+<a id="frozenout_size"></a>
+
+#### `Frozen.out_size`
+
+The network's own ``out_size``, or None when it does not say.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L225)</small>
+
+<a id="frozenreinitialized"></a>
+
+#### `Frozen.reinitialized()`
+
+```python
+reinitialized(self, *, key: 'Array') -> 'Frozen'
+```
+
+Keep the weights unchanged when restarting a model.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L230)</small>
 
 ---
 
@@ -782,7 +854,7 @@ replaced with a standard-normal sample of matching shape and dtype.
 For a *pytree* of predictors, the convention at the ``simulate_fn``
 boundary, use [`reinitialize_pytree`](/api/predictors#reinitialize_pytree).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L1022)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L1088)</small>
 
 ---
 
@@ -815,4 +887,4 @@ its own ``reinitialized``, or a module holding neither, such as an
 as a dict is, so a ``Parameter`` inside it keeps its own rule: only
 boxed entries are redrawn.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L1065)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/predictors/base.py#L1131)</small>

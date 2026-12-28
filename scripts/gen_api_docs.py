@@ -82,6 +82,7 @@ PAGES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "BoundedPredictor",
             "Parameter",
             "Constant",
+            "Frozen",
             "MLPPredictor",
             "KANPredictor",
             "NeuralNPolynomial",
@@ -859,7 +860,7 @@ PAGE_INTROS: dict[str, str] = {
         "predictors. Training partitions the predictors on it once and "
         "optimises only the `True` leaves.\n\n"
         "[`trainable_mask`](#trainable_mask) builds the default mask (every "
-        "inexact-array leaf except `Constant`s and scalers). "
+        "inexact-array leaf except `Constant`s, `Frozen` networks and scalers). "
         "[`freeze_mask`](#freeze_mask) is what `fit(freeze=...)` calls: it "
         "sets the leaves matched by paths, classes or predicates to `False`, "
         "on top of an optional `mask=`. Pass its result as `fit(trainable=...)` "

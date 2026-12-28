@@ -4,6 +4,9 @@
 
 ### Added
 
+- `Frozen` wraps any Equinox network so that it is part of the model but never trained,
+  restarts and ensembles included. Read the weights with
+  `eqx.tree_deserialise_leaves` and pass the network in.
 - `benchmarks/petab_sciml.py` trains the three published PEtab SciML problems from random
   starts, and the PEtab guide reports the results.
 - `InferenceProblem.rank_experiments` ranks experiments not yet run by the information
