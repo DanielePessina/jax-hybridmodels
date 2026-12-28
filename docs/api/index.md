@@ -60,7 +60,7 @@ The public surface is split across the pages below, grouped by concern. The mode
 
 ## [Serialise: Save & Load Runs](/api/serialise)
 
-[`save`](/api/serialise#save), [`load`](/api/serialise#load), [`SavedRun`](/api/serialise#savedrun), [`save_predictors`](/api/serialise#save_predictors), [`load_predictors`](/api/serialise#load_predictors)
+[`save`](/api/serialise#save), [`load`](/api/serialise#load), [`SavedRun`](/api/serialise#savedrun), [`save_dataset`](/api/serialise#save_dataset), [`load_dataset`](/api/serialise#load_dataset), [`save_predictors`](/api/serialise#save_predictors), [`load_predictors`](/api/serialise#load_predictors)
 
 ## [UI: Training Dashboards](/api/ui)
 

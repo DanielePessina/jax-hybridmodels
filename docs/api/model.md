@@ -362,7 +362,7 @@ phase short, ``"diverged"`` when a solver error or a non-finite loss ended
 the run (it warned, and the model holds the best parameters so far), else
 ``"budget_exhausted"``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L177)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L178)</small>
 
 <a id="fitresultreturned_loss"></a>
 
@@ -377,7 +377,7 @@ by validation, whose own fitness is not the best-so-far in
 when ``best_step`` is None. ``measured_validation`` is the validation
 loss at the same parameters when they are not a recorded step.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L196)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L197)</small>
 
 <a id="fitresultsummary"></a>
 
@@ -404,7 +404,7 @@ flag is a warning that its gradient is fading, nothing more. The network
 figure covers the whole declared box, including inputs no experiment
 reached, so a large share can be harmless if the data never goes there.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L214)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L215)</small>
 
 ---
 
@@ -458,7 +458,7 @@ shooting (``TrainingPhase.shooting_segments``): the weighted gap term per step, 
 in single-shooting steps. ``loss`` in a segmented step is the data term
 on the assembled segments, and the optimiser minimised the two together.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L133)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L134)</small>
 
 ---
 
@@ -484,7 +484,7 @@ dataset predicted on, for custom JAX analysis. For an ensemble,
 ``outputs`` and ``buckets`` hold the member mean and ``members`` holds
 each member's own result, in the order the models were given.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L50)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L51)</small>
 
 <a id="predictionresultto_dataframe"></a>
 
@@ -501,7 +501,7 @@ Columns are ``experiment_id``, ``time``, ``channel``,
 an ensemble and ``q0.05``-style columns for requested quantiles. Needs
 pandas: ``pip install jax-hybridmodels[pandas]``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L82)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L83)</small>
 
 ---
 
@@ -534,4 +534,4 @@ are empty when the times are not the measured grid: for
 simulator state. ``std`` is the per-channel spread across members, set
 only by [`predict_ensemble`](/api/prediction#predict_ensemble).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L27)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L28)</small>

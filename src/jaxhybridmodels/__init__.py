@@ -149,7 +149,7 @@ if TYPE_CHECKING:
         PredictionResult,
         SavedRun,
     )
-    from jaxhybridmodels.serialise import load, save
+    from jaxhybridmodels.serialise import load, load_dataset, save, save_dataset
     from jaxhybridmodels.solver import SolverConfig
     from jaxhybridmodels.trainable import count_trainable_params, trainable_mask
     from jaxhybridmodels.training import (
@@ -212,6 +212,8 @@ _EXPORTS: dict[str, str] = {
     # Persistence.
     "save": "jaxhybridmodels.serialise",
     "load": "jaxhybridmodels.serialise",
+    "save_dataset": "jaxhybridmodels.serialise",
+    "load_dataset": "jaxhybridmodels.serialise",
     "SavedRun": "jaxhybridmodels.results",
 }
 
@@ -291,6 +293,8 @@ __all__: list[str] = [
     "print_metrics",
     "save",
     "load",
+    "save_dataset",
+    "load_dataset",
     "SavedRun",
 ]
 

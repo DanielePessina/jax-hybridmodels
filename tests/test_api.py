@@ -44,6 +44,8 @@ CORE = [
     "count_trainable_params",
     "save",
     "load",
+    "save_dataset",
+    "load_dataset",
     "reinitialize",
     "reinitialize_pytree",
 ]

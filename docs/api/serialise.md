@@ -4,11 +4,15 @@
 
 **Loading needs a template.** Equinox cannot rebuild module shapes from the leaf file, so `load(path, like=model)` takes a model built the same way and fills its leaves. The template also supplies `simulate_fn` and `state_to_output`, which are code and are not saved. [`save_predictors`](#save_predictors) / [`load_predictors`](#load_predictors) do the same for a bare predictor tree.
 
+[`save_dataset`](#save_dataset) / [`load_dataset`](#load_dataset) store the experiments of a `Dataset` in one `.npz` file and need no template.
+
 ## Quick links
 
 - [`save`](#save)
 - [`load`](#load)
 - [`SavedRun`](#savedrun)
+- [`save_dataset`](#save_dataset)
+- [`load_dataset`](#load_dataset)
 - [`save_predictors`](#save_predictors)
 - [`load_predictors`](#load_predictors)
 
@@ -27,6 +31,8 @@ save(
     *,
     config: 'OptaxTrainingConfig | EvosaxTrainingConfig | None' = None,
     objective: 'Objective | None' = None,
+    data: 'Data | None' = None,
+    validation: 'Data | None' = None,
     extras: 'dict[str, Any] | None' = None,
 ) -> None
 ```
@@ -37,16 +43,22 @@ Write a model, or a fit with its history, to the directory ``path``.
 ``FitResult`` also saves its ``history``, ``best_step`` and
 ``stop_reason``. ``config`` and ``objective`` record how the model was
 trained, and ``extras`` is any JSON-encodable dict of your own.
+``data`` and ``validation`` store the experiments themselves, as a
+``Dataset`` or a list, so the run can be scored or refitted later.
 Read it back with [`load`](/api/serialise#load).
 
 **Layout written**
 
 ``path/predictors.eqx``
     Binary leaves of the predictors pytree (``save_predictors`` output).
+``path/data.npz``, ``path/validation.npz``
+    The datasets, when given (``save_dataset`` output).
 ``path/metadata.json``
     ``timestamp`` (UTC, ISO 8601), ``version``, ``predictors`` (the
     structural fingerprint ``load`` checks ``like`` against),
     ``output_channel_names``, ``solver`` (``SolverConfig.to_dict()``),
+    ``functions`` (the names of your functions), ``datasets`` (which of the
+    two were given),
     ``config`` (``{"kind": "optax" | "evosax", "fields": {...}}``),
     ``objective``, ``history`` (every ``FitHistory`` series),
     ``best_step``, ``stop_reason`` and ``extras``. Callables are
@@ -55,7 +67,7 @@ Read it back with [`load`](/api/serialise#load).
 The directory is created, parents included. Existing files are
 overwritten.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L344)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L508)</small>
 
 ---
 
@@ -79,14 +91,15 @@ predictor architecture and static configuration, same
 solver record holds class names only (constructor arguments such as
 ``RecursiveCheckpointAdjoint(checkpoints=7)`` are not kept), so
 ``like.solver`` is used as is, with a ``RuntimeWarning`` when it
-differs from the record.
+differs from the record. The functions' names are checked in the same way;
+a changed body under the same name is not noticed.
 
 Raises ``ValueError`` when the saved package version differs from the
 installed one, when ``like`` does not match the saved predictors or
 channel names, or when a saved config has a field the current class
 does not know.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L556)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L738)</small>
 
 ---
 
@@ -107,6 +120,8 @@ SavedRun(
     extras: 'dict[str, Any]',
     measured_loss: 'float | None' = None,
     measured_validation: 'float | None' = None,
+    data: 'Dataset | None' = None,
+    validation: 'Dataset | None' = None,
 ) -> None
 ```
 
@@ -123,8 +138,9 @@ names a callable (a custom loss, a ``bound_penalty_fn``, an optimizer factory,
 an lr schedule) cannot be rebuilt, so it comes back as the raw dict
 with each callable as ``{"__callable__": "module.qualname"}``; rebind
 those fields yourself. ``extras`` is the dict passed to ``save``.
+``data`` and ``validation`` are the datasets passed to ``save``, or None.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L244)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L245)</small>
 
 <a id="savedrunsummary"></a>
 
@@ -136,7 +152,49 @@ summary(self, data: 'Any' = None) -> 'str'
 
 The report [`FitResult.summary`](/api/model#fitresultsummary) gives, for a run read back from disk.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L271)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L275)</small>
+
+---
+
+<a id="save_dataset"></a>
+
+### `save_dataset()`
+
+<small>`from jaxhybridmodels.serialise import save_dataset` &nbsp;·&nbsp; also re-exported as `jaxhybridmodels.save_dataset`</small>
+
+```python
+save_dataset(path: 'str | Path', dataset: 'Dataset') -> 'None'
+```
+
+Write ``dataset`` to ``path`` as one compressed ``.npz`` file.
+
+Every experiment is stored as it was given: covariates, [`Signal`](/api/data#signal)
+logs, channels the dataset does not output, ``t0`` and ``exp_id``, in the
+precision it has. NumPy alone can read the file: the entries are named like
+``experiments/0/channels/conc/values``, and ``index`` is a JSON string
+describing the rest. Nothing in it is pickled.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L125)</small>
+
+---
+
+<a id="load_dataset"></a>
+
+### `load_dataset()`
+
+<small>`from jaxhybridmodels.serialise import load_dataset` &nbsp;·&nbsp; also re-exported as `jaxhybridmodels.load_dataset`</small>
+
+```python
+load_dataset(path: 'str | Path') -> 'Dataset'
+```
+
+Read back a dataset written by [`save_dataset`](/api/serialise#save_dataset).
+
+The buckets are built again from the experiments, as ``make_dataset`` built
+them, under the same ``max_buckets``. Data saved with ``jax_enable_x64`` on
+and read with it off is rounded to float32, with a ``RuntimeWarning``.
+
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L174)</small>
 
 ---
 
@@ -156,7 +214,7 @@ Write ``predictors`` to ``path`` via ``eqx.tree_serialise_leaves``.
 the container shape, writing a flat binary stream of ``np.save``-encoded
 leaves. The caller picks the file extension; ``save`` uses ``.eqx``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L78)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L95)</small>
 
 ---
 
@@ -184,4 +242,4 @@ bounds reads the saved latent under its own bounds and gets a different
 value. [`load`](/api/serialise#load) records the static configuration and refuses such a
 template.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L89)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/serialise.py#L106)</small>
