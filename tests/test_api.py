@@ -20,6 +20,7 @@ CORE = [
     "HybridModel",
     "Parameter",
     "Constant",
+    "Frozen",
     "BoundScaler",
     "BoundedPredictor",
     "MLPPredictor",

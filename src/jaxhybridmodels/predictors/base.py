@@ -63,6 +63,7 @@ __all__ = (
     "BoundScaler",
     "BoundedPredictor",
     "Constant",
+    "Frozen",
     "Parameter",
     "reinitialize",
     "reinitialize_pytree",
@@ -170,6 +171,71 @@ class Constant(eqx.Module):
     def reinitialized(self, *, key: Array) -> Constant:
         """Keep fixed values unchanged when restarting a model."""
         return self
+
+
+class Frozen(Predictor):
+    """A network that is part of the model but is not trained.
+
+    Wraps any callable ``eqx.Module``: one of this package's predictors, or a
+    plain Equinox network trained elsewhere and read with Equinox's own
+    functions. Calling it calls the network. The default training mask and
+    restarts leave every weight as it was given, as they do for
+    :class:`Constant`, so there is no ``freeze=`` to remember at each fit.
+
+    It goes wherever a predictor does: as an entry of ``predictors``, as the
+    ``inner`` of a :class:`BoundedPredictor`, or around one layer of a larger
+    network, to fine-tune the rest. To train it again, put ``frozen.module``
+    back in its place.
+
+    A network with dropout or batch normalisation needs
+    ``eqx.nn.inference_mode`` before it is wrapped.
+
+    Examples
+    --------
+    ::
+
+        network = eqx.nn.MLP(2, 1, width_size=32, depth=2, key=key)
+        network = eqx.tree_deserialise_leaves("rate.eqx", network)
+        rate = BoundedPredictor(
+            inner=Frozen(network),
+            input_keys=("temp", "conc"),
+            input_bounds=[(280.0, 360.0), (0.0, 2.0)],
+            output_bounds=(0.0, 5.0),
+        )
+    """
+
+    module: Any
+
+    def __init__(self, module: Any) -> None:
+        if not isinstance(module, eqx.Module) or not callable(module):
+            raise TypeError(
+                "Frozen takes a callable eqx.Module, such as an eqx.nn.MLP; got "
+                f"{type(module).__name__}. For a fixed number or array use Constant."
+            )
+        self.module = module
+
+    def __call__(self, *args: Any, **kwargs: Any) -> Any:
+        return self.module(*args, **kwargs)
+
+    @property
+    def in_size(self) -> int | None:
+        """The network's own ``in_size``, or None when it does not say."""
+        return _size(self.module, "in_size")
+
+    @property
+    def out_size(self) -> int | None:
+        """The network's own ``out_size``, or None when it does not say."""
+        return _size(self.module, "out_size")
+
+    def reinitialized(self, *, key: Array) -> Frozen:
+        """Keep the weights unchanged when restarting a model."""
+        return self
+
+
+def _size(module: Any, name: str) -> int | None:
+    """``module.in_size`` or ``out_size`` when it is a count, not Equinox's ``"scalar"``."""
+    size = getattr(module, name, None)
+    return size if isinstance(size, int) else None
 
 
 # Read while tracing. A sampler's proposal can push a warped input non-positive, which

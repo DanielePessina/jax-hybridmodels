@@ -62,6 +62,7 @@ The `predictors` PyTree holds three kinds of leaf:
 | Leaf | Use it for | Read it with |
 | --- | --- | --- |
 | `Constant(value)` | A fixed physical value. Never trained. | `.value` |
+| `Frozen(network)` | Any Equinox network, kept at the weights it was given. | Called as the network is |
 | `Parameter(value, bounds=...)` | A trainable physical value. | `.value` |
 | `BoundedPredictor(inner=..., ...)` | A network of named physical inputs. | `predictor(inputs)` |
 
@@ -120,7 +121,7 @@ See [Training](/guide/training).
 A trainability mask is a boolean PyTree with the same structure as
 `predictors`. `True` selects an array for optimization. The same mask works
 with Optax and Evosax. `trainable_mask(predictors)` is the default: every
-float array except `Constant` values and bound scalers.
+float array except `Constant` values, `Frozen` networks and bound scalers.
 
 `fit(freeze=...)` freezes more by path, class or predicate. For full
 control, build a mask with `jaxhybridmodels.trainable.freeze_mask`, which

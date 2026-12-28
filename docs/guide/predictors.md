@@ -5,13 +5,14 @@ output array. `MLPPredictor`, `KANPredictor` and `NeuralNPolynomial` ship
 with the library. Subclass `Predictor` to add another family; see
 [Custom predictors](/guide/custom-predictors).
 
-Three leaf types cover most models:
+Four leaf types cover most models:
 
 | Leaf | Holds | Trained by default |
 | --- | --- | --- |
 | `Constant` | A fixed value | No |
 | `Parameter` | A physical value with optional bounds | Yes |
 | `BoundedPredictor` | A network from named inputs to a bounded physical output | Yes, except its scalers |
+| `Frozen` | Any Equinox network, with the weights it was given | No |
 
 ## Constants and parameters
 
@@ -143,9 +144,47 @@ vanishes. `Objective(bound_penalty_weight=...)` charges `BoundedPredictor` leave
 for sitting there. `Parameter` leaves are not charged. See
 [Penalties](/guide/penalties).
 
+## Use a network you already trained
+
+Read the weights with Equinox, wrap the network in `Frozen`, and pass it in. Any
+callable `eqx.Module` works, whether or not this package made it:
+
+```python
+import equinox as eqx
+import jax.random as jr
+
+network = eqx.nn.MLP(2, 1, width_size=32, depth=2, key=jr.key(0))
+network = eqx.tree_deserialise_leaves("rate.eqx", network)
+
+predictors = {
+    "rate": hm.BoundedPredictor(
+        inner=hm.Frozen(network),
+        input_keys=("temp", "conc"),
+        input_bounds=[(280.0, 360.0), (0.0, 2.0)],
+        output_bounds=(0.0, 5.0),
+    ),
+    "yield": hm.Parameter(0.5, bounds=(0.0, 1.0)),
+}
+```
+
+Every fit now trains `yield` and leaves the network alone, restarts and ensemble
+members included. The network must expect what `BoundedPredictor` feeds it, which is
+the scaled inputs. If it was trained on raw inputs, make it an entry of its own,
+`"rate": hm.Frozen(network)`, and call it in your vector field with an array.
+
+To fine-tune only the last layer, wrap the others:
+
+```python
+partly = eqx.tree_at(lambda n: n.layers[0], network, replace_fn=hm.Frozen)
+partly = eqx.tree_at(lambda n: n.layers[1], partly, replace_fn=hm.Frozen)
+```
+
+Put `frozen.module` back in place of `frozen` to train a network again. If it has
+dropout or batch normalisation, call `eqx.nn.inference_mode` on it first.
+
 ## Training and saving
 
 The default mask trains `Parameter` latents and network weights, and
-freezes `Constant` values and every `BoundScaler`. `fit(freeze=...)`
+freezes `Constant` values, `Frozen` networks and every `BoundScaler`. `fit(freeze=...)`
 freezes more; see [Freezing leaves](/guide/training#freezing-leaves), and
 [Saving and loading](/guide/serialization) for checkpoints.

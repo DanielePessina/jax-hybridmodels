@@ -11,7 +11,7 @@ parameter vector via ``eqx.partition(predictors, mask)``. Either way the
 mask's pytree shape is what the partitioner walks.
 
 The default mask, :func:`trainable_mask`, trains inexact parameter arrays
-and freezes ``Constant`` and ``BoundScaler`` subtrees. ``fit(freeze=...)``
+and freezes ``Constant``, ``Frozen`` and ``BoundScaler`` subtrees. ``fit(freeze=...)``
 covers the common case in one argument. :func:`freeze_mask` builds the
 same mask by hand, for inspection or for ``trainable=``. Every function
 here takes ``predictors`` first and never mutates its input, so masks
@@ -52,8 +52,8 @@ def trainable_mask(
     """Build a boolean mask matching the structure of ``predictors``.
 
     Applies ``predicate`` to parameter leaves, returning a tree of the same
-    shape whose leaves are ``bool``. ``Constant`` subtrees are always
-    fixed. ``BoundScaler`` subtrees are fixed unless ``train_scalers`` is
+    shape whose leaves are ``bool``. ``Constant`` and ``Frozen``
+    subtrees are always fixed. ``BoundScaler`` subtrees are fixed unless ``train_scalers`` is
     set: a trainable temperature moves gradient between the scaler and the
     inner network and tends to slow convergence. Both optimisers take the
     result unchanged.
@@ -64,10 +64,12 @@ def trainable_mask(
     Fisher information is singular. ``train_scalers`` is for the scalers
     around a network, whose temperature sets how fast the output saturates.
     """
-    from jaxhybridmodels.predictors.base import BoundScaler, Constant, Parameter
+    from jaxhybridmodels.predictors.base import BoundScaler, Constant, Frozen, Parameter
 
     def fixed(node: Any) -> bool:
-        return isinstance(node, Constant) or (not train_scalers and isinstance(node, BoundScaler))
+        return isinstance(node, Constant | Frozen) or (
+            not train_scalers and isinstance(node, BoundScaler)
+        )
 
     def frozen(node: Any) -> Any:
         return jtu.tree_map(lambda _: False, node)
