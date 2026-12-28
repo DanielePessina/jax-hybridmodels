@@ -48,7 +48,7 @@ unchanged.
 | `solver` |  | Integration settings, default ``SolverConfig()``. |
 | `initial_state_fn` |  | Optional pure ``(y0, predictors, covariates) -> y0``. It replaces the data's ``y0`` at the start of every experiment, so an unmeasured initial state can be a ``Parameter`` or a network of the conditions. Must return the full state, in ``y0``'s shape. Use this and not ``simulate_fn``, which multiple shooting also calls from the middle of a trajectory. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L122)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L119)</small>
 
 <a id="hybridmodelfit"></a>
 
@@ -107,7 +107,7 @@ Same as ``train_with_optax(model, ...)`` or
 ``train_with_evosax(model, ...)`` in `jaxhybridmodels.training`,
 picked by the type of ``config``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L362)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L359)</small>
 
 <a id="hybridmodelfit_ensemble"></a>
 
@@ -173,7 +173,7 @@ A seed whose warm-up or first step fails is dropped, so fewer than
 ``stop_reason`` ``"diverged"``. Optax only. The list goes straight
 into [`predict_ensemble`](/api/prediction#predict_ensemble).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L430)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L427)</small>
 
 <a id="hybridmodelnamed_values"></a>
 
@@ -196,7 +196,7 @@ values sit near them.
     result.model.named_values()
     # {"omega": 0.9997, "damping": 0.1}
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L336)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L333)</small>
 
 <a id="hybridmodelpredict"></a>
 
@@ -227,7 +227,7 @@ still integrates from its own start, so ``y0`` stays in place.
 ``data`` may be a ``Dataset`` from ``make_dataset`` or a sequence of
 experiments.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L509)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L506)</small>
 
 <a id="hybridmodelsimulate"></a>
 
@@ -264,7 +264,7 @@ must be finite, strictly increasing, and not before ``t0``. When
 ``t0`` precedes ``ts[0]`` it is integrated from but left out of the
 returned times and outputs.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L610)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L607)</small>
 
 <a id="hybridmodelsweep"></a>
 
@@ -297,7 +297,7 @@ outputs, compiled and run together.
 | --- | --- | --- |
 | `values` |  | What varies, by name, each with a leading axis of length ``n``. A name is the dotted path of a ``Parameter`` or ``Constant``, as in `named_values`, or a covariate. Everything is in physical units. A ``Parameter``'s bounds are not enforced here. |
 | `experiment, ts, n_points, y0, covariates, t0` |  | The conditions that every run shares, as for `simulate`. A swept covariate replaces the one given here. |
-| `batch_size` |  | How many runs to solve at once. ``None`` solves all ``n`` together, which is fastest and needs the most memory. |
+| `batch_size` |  | How many runs to solve at once. ``None`` takes the solver's own ``batch_size``, and without one solves all ``n`` together, which is fastest and needs the most memory. |
 
 **Returns**
 
@@ -316,7 +316,7 @@ outputs, compiled and run together.
     )
     jaxgsa.sobol.analyze(design, outputs)
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L664)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L661)</small>
 
 <a id="hybridmodelwith_predictors"></a>
 
@@ -331,7 +331,7 @@ This model with its predictors replaced, for the end of a custom loop.
 ``predictors`` must have the same structure as ``self.predictors``.
 Everything else about the model stays the same.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L224)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L221)</small>
 
 ---
 

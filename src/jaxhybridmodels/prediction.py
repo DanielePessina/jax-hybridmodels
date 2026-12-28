@@ -31,7 +31,7 @@ from jaxtyping import Array, Float
 from jaxhybridmodels._hooks import observe
 from jaxhybridmodels.data import BucketPayload, Data, Dataset, _per_experiment_arrays
 from jaxhybridmodels.results import ExperimentPrediction, FitResult, PredictionResult
-from jaxhybridmodels.solver import SolverConfig, simulation_state
+from jaxhybridmodels.solver import SolverConfig, map_rows, simulation_state
 from jaxhybridmodels.training.kernels import predict_bucket_obs
 
 if TYPE_CHECKING:
@@ -112,7 +112,8 @@ def _predict_grid_bucket(
         )
         return output[1:]
 
-    return jax.vmap(per_experiment)(grid, bp.ts[:, 0], bp.covariates, bp.y0)
+    rows = (grid, bp.ts[:, 0], bp.covariates, bp.y0)
+    return map_rows(per_experiment, rows, solver.batch_size)
 
 
 def _bucket_grid(bp: BucketPayload, ts: Array | None, n_points: int | None) -> Array | None:

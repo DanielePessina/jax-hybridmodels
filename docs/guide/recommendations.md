@@ -87,6 +87,24 @@ field, memory usually runs out first; use
 passes the adjoint on; a hand-written `diffrax.diffeqsolve` call must pass
 `adjoint=solver.adjoint` itself.
 
+### Fits that do not fit in memory
+
+Every experiment of a bucket is solved at once by default. If that runs out of memory,
+first change the adjoint as above, then cap how many are solved together:
+
+```python
+solver = hm.SolverConfig(batch_size=32)
+```
+
+This is not minibatching. The loss still covers the whole dataset, so the fit follows
+the same path up to rounding, and it applies to validation, prediction and inference too.
+It costs time: batches run one after another, and each is solved twice when a gradient
+is needed. `hm.load` ignores a different `batch_size`, so a run can be reloaded on
+another machine.
+
+For an Evosax search, `EvosaxTrainingConfig(population_batch_size=16)` caps how many
+candidates are evaluated together. The two settings combine.
+
 ### 64-bit floats for stiff problems
 
 Enable x64 before anything else imports JAX:

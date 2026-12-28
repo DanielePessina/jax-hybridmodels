@@ -63,7 +63,7 @@ from jaxtyping import Array, ArrayLike
 
 from jaxhybridmodels._hooks import observe_bucket, split_initial_state
 from jaxhybridmodels.data import BucketPayload, Dataset, horizon_rows
-from jaxhybridmodels.solver import SolverConfig, simulation_state
+from jaxhybridmodels.solver import SolverConfig, map_rows, simulation_state
 from jaxhybridmodels.training.kernels import apply_length_mask, share_pair, split_share
 
 __all__ = [
@@ -158,7 +158,7 @@ def shoot_bucket(
         gaps = states[:-1, layout.length - 1] - own
         return states[segment, position], gaps
 
-    return jax.vmap(per_experiment)(bp.ts, bp.covariates, bp.y0, nodes)
+    return map_rows(per_experiment, (bp.ts, bp.covariates, bp.y0, nodes), solver.batch_size)
 
 
 class ShootingKernels(NamedTuple):
@@ -320,7 +320,7 @@ def build_checked_simulation(
             solved = jnp.all(jnp.isfinite(states))
             return jnp.where(solved, states, first[None, :].astype(states.dtype)), solved
 
-        return jax.vmap(one)(bp.ts, bp.covariates, bp.y0)
+        return map_rows(one, (bp.ts, bp.covariates, bp.y0), solver.batch_size)
 
     return simulate
 

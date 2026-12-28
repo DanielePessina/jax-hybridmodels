@@ -63,7 +63,7 @@ from jaxtyping import Array, ArrayLike
 from jaxhybridmodels._hooks import observe_bucket
 from jaxhybridmodels.data import BucketPayload, Dataset, horizon_rows
 from jaxhybridmodels.losses import Pooling
-from jaxhybridmodels.solver import SolverConfig, simulation_state
+from jaxhybridmodels.solver import SolverConfig, map_rows, simulation_state
 
 # What counts as a fit failing rather than a bug: a solver error and a
 # non-finite loss. Narrow on purpose. Catching everything would also swallow
@@ -230,7 +230,7 @@ def simulate_bucket(
     def per_experiment(ts: Array, covariates: dict[str, Array], y0: Array) -> Array:
         return simulation_state(simulate_fn(predictors, ts, covariates, y0, solver))
 
-    return jax.vmap(per_experiment, in_axes=(0, 0, 0))(bp.ts, bp.covariates, bp.y0)
+    return map_rows(per_experiment, (bp.ts, bp.covariates, bp.y0), solver.batch_size)
 
 
 def predict_bucket_obs(

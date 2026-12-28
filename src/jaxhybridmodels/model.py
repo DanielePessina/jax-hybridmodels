@@ -41,7 +41,7 @@ from jaxhybridmodels.prediction import _check_grid_args, _note_user_code, _predi
 from jaxhybridmodels.predictors import Constant, Parameter
 from jaxhybridmodels.results import ExperimentPrediction, FitResult, PredictionResult
 from jaxhybridmodels.rng import check_key
-from jaxhybridmodels.solver import SolverConfig, simulation_state
+from jaxhybridmodels.solver import SolverConfig, map_rows, simulation_state
 from jaxhybridmodels.trainable import (
     FreezeSpec,
     _path_to_dotted,
@@ -85,10 +85,7 @@ def _sweep(
         output = observe(state_to_output, state, predictors=tree, covariates=cov, ts=grid[skip:])
         return jnp.where(jnp.isfinite(output), output, jnp.nan)
 
-    rows = (predictor_rows, covariate_rows)
-    if batch_size is None:
-        return jax.vmap(one)(rows)
-    return jax.lax.map(one, rows, batch_size=batch_size)
+    return map_rows(one, ((predictor_rows, covariate_rows),), batch_size)
 
 
 @dataclass(frozen=True)
@@ -690,8 +687,9 @@ class HybridModel(eqx.Module):
             The conditions that every run shares, as for :meth:`simulate`. A
             swept covariate replaces the one given here.
         batch_size
-            How many runs to solve at once. ``None`` solves all ``n`` together,
-            which is fastest and needs the most memory.
+            How many runs to solve at once. ``None`` takes the solver's own
+            ``batch_size``, and without one solves all ``n`` together, which is
+            fastest and needs the most memory.
 
         Returns
         -------
@@ -759,7 +757,7 @@ class HybridModel(eqx.Module):
             simulate_fn=self.simulate_fn,
             state_to_output=self.state_to_output,
             solver=replace(self.solver, throw=False),
-            batch_size=batch_size,
+            batch_size=self.solver.batch_size if batch_size is None else batch_size,
         )
         self._check_output_shape(outputs.shape[1:], (times.shape[0],), "sweep")
         if not isinstance(outputs, Tracer):

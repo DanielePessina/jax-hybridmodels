@@ -33,6 +33,7 @@ SolverConfig(
     icoeff: 'float' = 1.0,
     dcoeff: 'float' = 0.0,
     throw: 'bool' = True,
+    batch_size: 'int | None' = None,
 ) -> None
 ```
 
@@ -54,8 +55,9 @@ tolerance change must change the compiled solve.
 | `adjoint` | `diffrax.AbstractAdjoint` | How gradients are taken back through the solve. See ``ADJOINT_REGISTRY`` for what each choice costs. |
 | `pcoeff, icoeff, dcoeff` | `float` | Gains of the PID step-size controller. The defaults ``(0, 1, 0)`` are diffrax's own and give plain I-control. See `stepsize_controller`. |
 | `throw` | `bool` | Whether a failed solve raises, default ``True``. With ``False``, diffrax returns non-finite states after the failure instead, which is what a sampler needs: `jaxhybridmodels.inference` turns them into a rejected proposal. A hand-written ``diffrax.diffeqsolve`` call must forward it. |
+| `batch_size` | `int | None` | How many experiments to solve at once. ``None`` (default) solves a whole bucket together, which is fastest and needs the most memory. A number solves a bucket that many at a time, everywhere the model is solved: fitting, validation, prediction and inference. Gradients solve each batch a second time instead of keeping every batch in memory. The result is the same up to rounding, since the loss still sees the whole bucket. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L110)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L112)</small>
 
 <a id="solverconfigdiffeqsolve"></a>
 
@@ -103,7 +105,7 @@ crystallisation example does this.
 | --- | --- | --- |
 | `diffrax.Solution` |  | The diffrax solution; ``.ys`` is the state trajectory ``[T, S]`` ``simulate_fn`` must return. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L240)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L254)</small>
 
 <a id="solverconfigstepsize_controller"></a>
 
@@ -133,7 +135,7 @@ step-size oscillation on stiff problems.
 controller is wrapped in ``diffrax.ClipStepSizeController``, which
 ends a step exactly on each and restarts the solver there.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L208)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L222)</small>
 
 <a id="solverconfigto_dict"></a>
 
@@ -149,7 +151,7 @@ Solver and adjoint instances become their registered names, and a
 tuple ``atol`` becomes a list. An unregistered class raises rather
 than being guessed at.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L312)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L326)</small>
 
 ---
 
@@ -198,7 +200,7 @@ After registration, ``SolverConfig(solver=cls(), ...).to_dict()`` emits
 Re-registering an existing name overwrites without warning. Calling code
 owns the naming.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L71)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L73)</small>
 
 ---
 
@@ -245,4 +247,4 @@ Register a diffrax adjoint class under ``name`` for round-trip serialisation.
 Same contract as [`register_solver`](/api/solver#register_solver). Re-registering an existing
 name overwrites without warning.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L62)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/solver.py#L64)</small>

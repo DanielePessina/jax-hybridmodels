@@ -4,6 +4,10 @@
 
 ### Added
 
+- `SolverConfig(batch_size=)` caps how many experiments are solved at once, in fits,
+  validation, prediction and inference, for data that do not fit in memory together.
+  The loss still covers every experiment, so results change only by rounding.
+- `EvosaxTrainingConfig(population_batch_size=)` does the same for an Evosax population.
 - `Frozen` wraps any Equinox network so that it is part of the model but never trained,
   restarts and ensembles included. Read the weights with
   `eqx.tree_deserialise_leaves` and pass the network in.
