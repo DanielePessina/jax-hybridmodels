@@ -422,6 +422,11 @@ def _solver_metadata(solver: SolverConfig) -> dict[str, Any]:
         return {"unregistered": repr(solver)}
 
 
+def _same_solve(record: dict[str, Any]) -> dict[str, Any]:
+    """A solver record without ``batch_size``, which fits the machine and not the model."""
+    return {name: value for name, value in record.items() if name != "batch_size"}
+
+
 def _filter_dataclass_kwargs(cls: type, raw: dict[str, Any]) -> dict[str, Any]:
     """Keep only declared fields, refusing metadata the current config cannot represent."""
     valid = {f.name for f in dataclasses.fields(cls)}
@@ -620,7 +625,9 @@ def load(path: str | Path, *, like: HybridModel) -> SavedRun:
         )
 
     saved_solver = metadata.get("solver")
-    if saved_solver is not None and saved_solver != _solver_metadata(like.solver):
+    if saved_solver is not None and _same_solve(saved_solver) != _same_solve(
+        _solver_metadata(like.solver)
+    ):
         warnings.warn(
             f"load: the run was saved with solver {saved_solver}, but like.solver is "
             f"{_solver_metadata(like.solver)}; keeping like.solver",

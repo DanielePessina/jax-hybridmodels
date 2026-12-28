@@ -13,10 +13,12 @@ name tables. Add a custom class with :func:`register_solver` or
 from __future__ import annotations
 
 import math
+from collections.abc import Callable
 from typing import Any
 
 import diffrax
 import equinox as eqx
+import jax
 import jax.numpy as jnp
 from jaxtyping import Array, ArrayLike
 
@@ -142,6 +144,13 @@ class SolverConfig(eqx.Module):
         returns non-finite states after the failure instead, which is what a
         sampler needs: :mod:`jaxhybridmodels.inference` turns them into a rejected
         proposal. A hand-written ``diffrax.diffeqsolve`` call must forward it.
+    batch_size : int | None
+        How many experiments to solve at once. ``None`` (default) solves a whole
+        bucket together, which is fastest and needs the most memory. A number
+        solves a bucket that many at a time, everywhere the model is solved:
+        fitting, validation, prediction and inference. Gradients solve each batch
+        a second time instead of keeping every batch in memory. The result is the
+        same up to rounding, since the loss still sees the whole bucket.
     """
 
     solver: diffrax.AbstractSolver[Any] = eqx.field(static=True)
@@ -154,6 +163,7 @@ class SolverConfig(eqx.Module):
     icoeff: float = eqx.field(static=True, default=1.0)
     dcoeff: float = eqx.field(static=True, default=0.0)
     throw: bool = eqx.field(static=True, default=True)
+    batch_size: int | None = eqx.field(static=True, default=None)
 
     def __init__(
         self,
@@ -168,6 +178,7 @@ class SolverConfig(eqx.Module):
         icoeff: float = 1.0,
         dcoeff: float = 0.0,
         throw: bool = True,
+        batch_size: int | None = None,
     ) -> None:
         """Construct and validate a solver configuration at the host boundary.
 
@@ -194,6 +205,8 @@ class SolverConfig(eqx.Module):
         if dt0 is not None and (not math.isfinite(float(dt0)) or float(dt0) <= 0.0):
             raise ValueError(f"SolverConfig.dt0 must be finite and positive or None; got {dt0}")
 
+        check_batch_size(batch_size, "SolverConfig.batch_size")
+
         self.solver = diffrax.Tsit5() if solver is None else solver
         self.rtol = rtol
         self.atol = atol
@@ -204,6 +217,7 @@ class SolverConfig(eqx.Module):
         self.icoeff = icoeff
         self.dcoeff = dcoeff
         self.throw = throw
+        self.batch_size = batch_size
 
     def stepsize_controller(
         self, *, jump_ts: ArrayLike | None = None
@@ -348,6 +362,8 @@ class SolverConfig(eqx.Module):
         # hm.load does not warn about a solver mismatch on an older save.
         if not self.throw:
             record["throw"] = False
+        if self.batch_size is not None:
+            record["batch_size"] = self.batch_size
         return record
 
     @classmethod
@@ -390,7 +406,29 @@ class SolverConfig(eqx.Module):
             icoeff=d.get("icoeff", 1.0),
             dcoeff=d.get("dcoeff", 0.0),
             throw=d.get("throw", True),
+            batch_size=d.get("batch_size"),
         )
+
+
+def check_batch_size(value: Any, name: str) -> None:
+    """Raise unless ``value`` is None or a positive int."""
+    if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 1):
+        raise ValueError(f"{name} must be a positive int or None; got {value!r}")
+
+
+def map_rows(fn: Callable[..., Any], rows: tuple[Any, ...], batch_size: int | None) -> Any:
+    """``jax.vmap(fn)(*rows)``, solving at most ``batch_size`` rows at once.
+
+    Batches run one after another. Reverse-mode differentiation of a loop keeps
+    what every iteration needs for the backward pass, which would hold the whole
+    bucket in memory again, so each batch is checkpointed: only its inputs are
+    kept, and it is solved again when its gradient is taken.
+    """
+    n = jax.tree.leaves(rows)[0].shape[0]
+    if batch_size is None or batch_size >= n:
+        return jax.vmap(fn)(*rows)
+    kept = jax.checkpoint(fn)
+    return jax.lax.map(lambda row: kept(*row), rows, batch_size=batch_size)
 
 
 def simulation_state(result: Any) -> Array:

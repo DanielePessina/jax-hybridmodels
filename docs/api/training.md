@@ -277,6 +277,7 @@ EvosaxTrainingConfig(
     *,
     algorithm: 'str' = 'CMA_ES',
     population_size: 'int' = 64,
+    population_batch_size: 'int | None' = None,
     generations: 'int' = 100,
     init: "Literal['current', 'uniform_box', 'lhs_box']" = 'current',
     init_box_extent: 'float' = 2.0,
@@ -298,6 +299,7 @@ no phases: the run is a flat loop, so every field is a scalar.
 | --- | --- | --- |
 | `algorithm` |  | Evosax strategy name, one of the keys of ``ALGORITHM_REGISTRY``: ``"CMA_ES"`` (default), ``"Sep_CMA_ES"``, ``"SimpleES"``. Add another strategy with [`register_algorithm`](/api/training#register_algorithm). |
 | `population_size` |  | Individuals per generation, evaluated in parallel through ``vmap``. |
+| `population_batch_size` |  | How many individuals to evaluate at once. ``None`` (default) evaluates the whole population together. A number evaluates that many at a time, for a population that does not fit in memory; the fitness values are the same. ``SolverConfig.batch_size`` splits the experiments in the same way, and the two combine. |
 | `generations` |  | Number of generations, run in sequence. Each one solves the whole population once. |
 | `init` |  | Initial-population scheme: ``"current"`` centres the search on the current values, ``"uniform_box"`` and ``"lhs_box"`` draw the first population in a box around them. The module docstring explains the difference. |
 | `init_box_extent` |  | Half-width of the box for ``"uniform_box"`` and ``"lhs_box"``. Ignored by ``"current"``. |
@@ -354,7 +356,7 @@ evaluation of the input included, and ``measured_loss`` is its
 fitness. With it, each generation's best is scored on the validation
 set and the returned model is the one that scored lowest there.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/evosax.py#L432)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/training/evosax.py#L440)</small>
 
 ---
 

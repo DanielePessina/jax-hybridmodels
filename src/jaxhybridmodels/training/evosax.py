@@ -96,7 +96,7 @@ from jaxhybridmodels.objective import Objective, resolve_objective
 from jaxhybridmodels.penalties import select_penalty_points
 from jaxhybridmodels.results import FitHistory, FitResult
 from jaxhybridmodels.rng import fold
-from jaxhybridmodels.solver import SolverConfig
+from jaxhybridmodels.solver import SolverConfig, check_batch_size, map_rows
 from jaxhybridmodels.trainable import FreezeSpec, trainable_mask
 from jaxhybridmodels.training.kernels import (
     FIT_FAILURES,
@@ -157,6 +157,12 @@ class EvosaxTrainingConfig:
         another strategy with :func:`register_algorithm`.
     population_size
         Individuals per generation, evaluated in parallel through ``vmap``.
+    population_batch_size
+        How many individuals to evaluate at once. ``None`` (default) evaluates
+        the whole population together. A number evaluates that many at a time,
+        for a population that does not fit in memory; the fitness values are the
+        same. ``SolverConfig.batch_size`` splits the experiments in the same way,
+        and the two combine.
     generations
         Number of generations, run in sequence. Each one solves the whole
         population once.
@@ -179,6 +185,7 @@ class EvosaxTrainingConfig:
 
     algorithm: str = "CMA_ES"
     population_size: int = 64
+    population_batch_size: int | None = None
     generations: int = 100
     init: Literal["current", "uniform_box", "lhs_box"] = "current"
     init_box_extent: float = 2.0
@@ -198,6 +205,7 @@ class EvosaxTrainingConfig:
             )
         if self.population_size <= 0:
             raise ValueError("EvosaxTrainingConfig.population_size must be > 0")
+        check_batch_size(self.population_batch_size, "EvosaxTrainingConfig.population_batch_size")
         if self.generations <= 0:
             raise ValueError("EvosaxTrainingConfig.generations must be > 0")
         if not math.isfinite(self.init_box_extent) or self.init_box_extent < 0.0:
@@ -599,7 +607,9 @@ def _train_with_evosax(
             trajectory_penalty_fn=objective.trajectory_penalty_fn,
             trajectory_penalty_weight=objective.trajectory_penalty_weight,
         )
-        population_eval = eqx.filter_jit(jax.vmap(single_eval))
+        population_eval = eqx.filter_jit(
+            lambda population: map_rows(single_eval, (population,), config.population_batch_size)
+        )
 
         # ``population_eval`` is one fused vmap+jit callable across all buckets,
         # so there is no per-bucket compile span to emit as the Optax loop does.
