@@ -24,7 +24,8 @@ HybridModel(
     state_to_output: 'Callable[..., Array]',
     output_channel_names: 'Sequence[str]',
     solver: 'SolverConfig | None' = None,
-    initial_state_fn: 'Callable[..., Array] | None' = None,
+    initial_state_fn: 'Callable[..., Any] | None' = None,
+    state_like: 'Any' = None,
 ) -> None
 ```
 
@@ -47,8 +48,9 @@ unchanged.
 | `output_channel_names` |  | Names of the ``D`` output columns, in order. Must match the ``output_channel_names`` of every dataset passed in. |
 | `solver` |  | Integration settings, default ``SolverConfig()``. |
 | `initial_state_fn` |  | Optional pure ``(y0, predictors, covariates) -> y0``. It replaces the data's ``y0`` at the start of every experiment, so an unmeasured initial state can be a ``Parameter`` or a network of the conditions. Must return the full state, in ``y0``'s shape. Use this and not ``simulate_fn``, which multiple shooting also calls from the middle of a trajectory. |
+| `state_like` |  | Optional example of the state as a pytree, such as ``{"biomass": 0.0, "moments": jnp.zeros(4)}``. Only its structure and shapes matter. Every function above then takes and returns the state in that form, with leading ``[T]`` axes on a trajectory's leaves, and so does ``Objective.trajectory_penalty_fn`` with ``[N, T]``. Each experiment's ``y0`` must have the same structure. Without it a state is one ``[S]`` vector. A tuple ``SolverConfig.atol`` still has one entry per number in the state, in JAX's leaf order, which sorts dict keys; it works with `from_vector_field`. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L119)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L129)</small>
 
 <a id="hybridmodelfit"></a>
 
@@ -107,7 +109,7 @@ Same as ``train_with_optax(model, ...)`` or
 ``train_with_evosax(model, ...)`` in `jaxhybridmodels.training`,
 picked by the type of ``config``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L359)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L424)</small>
 
 <a id="hybridmodelfit_ensemble"></a>
 
@@ -173,7 +175,7 @@ A seed whose warm-up or first step fails is dropped, so fewer than
 ``stop_reason`` ``"diverged"``. Optax only. The list goes straight
 into [`predict_ensemble`](/api/prediction#predict_ensemble).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L427)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L492)</small>
 
 <a id="hybridmodelnamed_values"></a>
 
@@ -196,7 +198,7 @@ values sit near them.
     result.model.named_values()
     # {"omega": 0.9997, "damping": 0.1}
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L333)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L398)</small>
 
 <a id="hybridmodelpredict"></a>
 
@@ -227,7 +229,7 @@ still integrates from its own start, so ``y0`` stays in place.
 ``data`` may be a ``Dataset`` from ``make_dataset`` or a sequence of
 experiments.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L506)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L571)</small>
 
 <a id="hybridmodelsimulate"></a>
 
@@ -264,7 +266,7 @@ must be finite, strictly increasing, and not before ``t0``. When
 ``t0`` precedes ``ts[0]`` it is integrated from but left out of the
 returned times and outputs.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L607)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L673)</small>
 
 <a id="hybridmodelsweep"></a>
 
@@ -316,7 +318,7 @@ outputs, compiled and run together.
     )
     jaxgsa.sobol.analyze(design, outputs)
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L661)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L727)</small>
 
 <a id="hybridmodelwith_predictors"></a>
 
@@ -331,7 +333,7 @@ This model with its predictors replaced, for the end of a custom loop.
 ``predictors`` must have the same structure as ``self.predictors``.
 Everything else about the model stays the same.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L221)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/model.py#L260)</small>
 
 ---
 
@@ -362,7 +364,7 @@ phase short, ``"diverged"`` when a solver error or a non-finite loss ended
 the run (it warned, and the model holds the best parameters so far), else
 ``"budget_exhausted"``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L178)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L179)</small>
 
 <a id="fitresultreturned_loss"></a>
 
@@ -377,7 +379,7 @@ by validation, whose own fitness is not the best-so-far in
 when ``best_step`` is None. ``measured_validation`` is the validation
 loss at the same parameters when they are not a recorded step.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L197)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L198)</small>
 
 <a id="fitresultsummary"></a>
 
@@ -404,7 +406,7 @@ flag is a warning that its gradient is fading, nothing more. The network
 figure covers the whole declared box, including inputs no experiment
 reached, so a large share can be harmless if the data never goes there.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L215)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L216)</small>
 
 ---
 
@@ -458,7 +460,7 @@ shooting (``TrainingPhase.shooting_segments``): the weighted gap term per step, 
 in single-shooting steps. ``loss`` in a segmented step is the data term
 on the assembled segments, and the optimiser minimised the two together.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L134)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L135)</small>
 
 ---
 
@@ -484,7 +486,7 @@ dataset predicted on, for custom JAX analysis. For an ensemble,
 ``outputs`` and ``buckets`` hold the member mean and ``members`` holds
 each member's own result, in the order the models were given.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L51)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L52)</small>
 
 <a id="predictionresultto_dataframe"></a>
 
@@ -501,7 +503,7 @@ Columns are ``experiment_id``, ``time``, ``channel``,
 an ensemble and ``q0.05``-style columns for requested quantiles. Needs
 pandas: ``pip install jax-hybridmodels[pandas]``.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L83)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L84)</small>
 
 ---
 
@@ -517,7 +519,7 @@ ExperimentPrediction(
     outputs: 'dict[str, Array]',
     observed: 'dict[str, Array]' = <factory>,
     mask: 'dict[str, Array]' = <factory>,
-    state: 'Array | None' = None,
+    state: 'Any' = None,
     std: 'dict[str, Array]' = <factory>,
     quantiles: 'dict[str, dict[float, Array]]' = <factory>,
 ) -> None
@@ -531,7 +533,8 @@ was not measured, and ``mask`` says which cells were. Both
 are empty when the times are not the measured grid: for
 [`HybridModel.simulate`](/api/model#hybridmodelsimulate), and for ``predict`` with ``ts=`` or
 ``n_points=``. ``simulate`` fills ``state`` with the full ``[T, S]``
-simulator state. ``std`` is the per-channel spread across members, set
+simulator state, or for a model with a ``state_like`` its pytree with
+``[T, ...]`` leaves. ``std`` is the per-channel spread across members, set
 only by [`predict_ensemble`](/api/prediction#predict_ensemble).
 
 <small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/results.py#L28)</small>

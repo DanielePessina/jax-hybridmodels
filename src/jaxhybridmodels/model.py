@@ -26,6 +26,16 @@ from jax.core import Tracer
 from jaxtyping import Array
 
 from jaxhybridmodels._hooks import InitialStateSimulation, observe
+from jaxhybridmodels._state import (
+    StateLayout,
+    StructuredField,
+    StructuredReader,
+    StructuredSimulation,
+    StructuredStart,
+    float_leaves,
+    is_structured,
+    structured,
+)
 from jaxhybridmodels.data import (
     BucketPayload,
     Data,
@@ -152,6 +162,16 @@ class HybridModel(eqx.Module):
         Must return the full state, in ``y0``'s shape. Use this and not
         ``simulate_fn``, which multiple shooting also calls from the middle
         of a trajectory.
+    state_like
+        Optional example of the state as a pytree, such as
+        ``{"biomass": 0.0, "moments": jnp.zeros(4)}``. Only its structure and
+        shapes matter. Every function above then takes and returns the state in
+        that form, with leading ``[T]`` axes on a trajectory's leaves, and so does
+        ``Objective.trajectory_penalty_fn`` with ``[N, T]``. Each experiment's
+        ``y0`` must have the same structure. Without it a state is one ``[S]``
+        vector. A tuple ``SolverConfig.atol`` still has one entry per number in
+        the state, in JAX's leaf order, which sorts dict keys; it works with
+        :meth:`from_vector_field`.
     """
 
     predictors: Any
@@ -159,6 +179,7 @@ class HybridModel(eqx.Module):
     state_to_output: Callable[..., Array] = eqx.field(static=True)
     output_channel_names: tuple[str, ...] = eqx.field(static=True)
     solver: SolverConfig = eqx.field(static=True)
+    _layout: StateLayout | None = eqx.field(static=True, default=None)
 
     def __init__(
         self,
@@ -168,7 +189,8 @@ class HybridModel(eqx.Module):
         state_to_output: Callable[..., Array],
         output_channel_names: Sequence[str],
         solver: SolverConfig | None = None,
-        initial_state_fn: Callable[..., Array] | None = None,
+        initial_state_fn: Callable[..., Any] | None = None,
+        state_like: Any = None,
     ) -> None:
         if isinstance(output_channel_names, str):
             raise TypeError(
@@ -179,15 +201,27 @@ class HybridModel(eqx.Module):
             raise ValueError("output_channel_names must be nonempty and unique")
         if not callable(simulate_fn) or not callable(state_to_output):
             raise TypeError("simulate_fn and state_to_output must be callables")
+        if state_like is not None and not is_structured(state_like):
+            raise TypeError(
+                "state_like must be a pytree of named parts, such as a dict; leave it out "
+                "for a state that is one vector"
+            )
+        layout = None if state_like is None else StateLayout.of(state_like)
+        # A vector field's solve is already flat, inside and out.
+        if not isinstance(simulate_fn, _VectorFieldSimulation | InitialStateSimulation):
+            simulate_fn = structured(StructuredSimulation, simulate_fn, layout)
+        state_to_output = structured(StructuredReader, state_to_output, layout)
         if initial_state_fn is not None:
             if not callable(initial_state_fn):
                 raise TypeError("initial_state_fn must be callable")
+            initial_state_fn = structured(StructuredStart, initial_state_fn, layout)
             simulate_fn = InitialStateSimulation(simulate_fn, initial_state_fn)
         self.predictors = predictors
         self.simulate_fn = simulate_fn
         self.state_to_output = state_to_output
         self.output_channel_names = names
         self.solver = SolverConfig() if solver is None else solver
+        self._layout = layout
 
     @classmethod
     def from_vector_field(
@@ -198,7 +232,8 @@ class HybridModel(eqx.Module):
         state_to_output: Callable[..., Array],
         output_channel_names: Sequence[str],
         solver: SolverConfig | None = None,
-        initial_state_fn: Callable[..., Array] | None = None,
+        initial_state_fn: Callable[..., Any] | None = None,
+        state_like: Any = None,
     ) -> HybridModel:
         """Build a model whose ``simulate_fn`` is one ODE solve of ``vector_field``.
 
@@ -209,6 +244,9 @@ class HybridModel(eqx.Module):
         Write ``simulate_fn`` yourself for anything else: events,
         a per-experiment ``dt0``, several solves.
         """
+        if state_like is not None and is_structured(state_like):
+            layout = StateLayout.of(state_like)
+            vector_field = structured(StructuredField, vector_field, layout)
         return cls(
             predictors=predictors,
             simulate_fn=_VectorFieldSimulation(vector_field),
@@ -216,6 +254,7 @@ class HybridModel(eqx.Module):
             output_channel_names=output_channel_names,
             solver=solver,
             initial_state_fn=initial_state_fn,
+            state_like=state_like,
         )
 
     def with_predictors(self, predictors: Any) -> HybridModel:
@@ -245,7 +284,33 @@ class HybridModel(eqx.Module):
             )
         if not data.bucket_payloads:
             raise ValueError(f"{caller}: dataset has no experiments")
+        if data.experiments:
+            # make_dataset checked that every experiment has the first one's structure.
+            self._flat_state(data.experiments[0].y0, f"{caller}: the experiments' y0")
         return data
+
+    def _flat_state(self, state: Any, what: str) -> Any:
+        """``state`` as one vector, if it has the form this model's functions take."""
+        if self._layout is None:
+            if is_structured(state):
+                raise ValueError(
+                    f"{what} is a pytree with parts {StateLayout.of(state)}, but the model "
+                    "takes one vector; pass state_like= to HybridModel"
+                )
+            return state
+        if not is_structured(state):
+            raise ValueError(
+                f"{what} is one array, but the model has a state_like with parts "
+                f"{self._layout}; give y0 the same parts"
+            )
+        return self._layout.ravel(float_leaves(state), what=what)
+
+    def _own_objective(self, objective: Objective | None) -> Objective | None:
+        """``objective`` with a trajectory penalty that reads the state as the model writes it."""
+        if objective is None or objective.trajectory_penalty_fn is None or self._layout is None:
+            return objective
+        penalty = structured(StructuredReader, objective.trajectory_penalty_fn, self._layout)
+        return replace(objective, trajectory_penalty_fn=penalty)
 
     def _check_shapes(self, bp: BucketPayload, caller: str) -> None:
         """Check ``simulate_fn`` and ``state_to_output`` shapes on one bucket row.
@@ -591,6 +656,7 @@ class HybridModel(eqx.Module):
             raise ValueError(
                 f"{caller}: t0 must be finite and at or before the first requested time"
             )
+        y0 = self._flat_state(y0, f"{caller}: y0")
         initial = jnp.asarray(y0, dtype=jnp.result_type(jnp.asarray(y0).dtype, float))
         if initial.ndim != 1 or not bool(jnp.all(jnp.isfinite(initial))):
             raise ValueError(
@@ -655,7 +721,7 @@ class HybridModel(eqx.Module):
         return ExperimentPrediction(
             ts=times,
             outputs=dict(zip(self.output_channel_names, output.T, strict=True)),
-            state=state,
+            state=state if self._layout is None else self._layout.unravel(state),
         )
 
     def sweep(

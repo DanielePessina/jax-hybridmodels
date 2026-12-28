@@ -35,7 +35,8 @@ class ExperimentPrediction:
     are empty when the times are not the measured grid: for
     :meth:`HybridModel.simulate`, and for ``predict`` with ``ts=`` or
     ``n_points=``. ``simulate`` fills ``state`` with the full ``[T, S]``
-    simulator state. ``std`` is the per-channel spread across members, set
+    simulator state, or for a model with a ``state_like`` its pytree with
+    ``[T, ...]`` leaves. ``std`` is the per-channel spread across members, set
     only by :func:`~jaxhybridmodels.predict_ensemble`.
     """
 
@@ -43,7 +44,7 @@ class ExperimentPrediction:
     outputs: dict[str, Array]
     observed: dict[str, Array] = field(default_factory=dict)
     mask: dict[str, Array] = field(default_factory=dict)
-    state: Array | None = None
+    state: Any = None
     std: dict[str, Array] = field(default_factory=dict)
     quantiles: dict[str, dict[float, Array]] = field(default_factory=dict)
 

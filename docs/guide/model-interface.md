@@ -246,6 +246,44 @@ def state_to_output(state, *, predictors, covariates):
 `ts` is the `[T]` time axis of the rows in `state`. The first argument is always
 the state, so an existing one-argument function is unaffected.
 
+## Named states
+
+A state is one `[S]` vector unless you say otherwise. For a larger model, give
+`state_like` an example of the state as a dict, and every function works with the named
+parts:
+
+```python
+def vector_field(t, y, predictors, covariates):
+    growth = predictors["mu"]({"substrate": y["substrate"]}) * y["biomass"]
+    return {"biomass": growth, "substrate": -growth / 0.5}
+
+model = hm.HybridModel.from_vector_field(
+    vector_field=vector_field,
+    predictors=predictors,
+    state_to_output=lambda state: state["biomass"][:, None],
+    output_channel_names=("biomass",),
+    state_like={"biomass": 0.0, "substrate": 0.0},
+)
+
+experiment = hm.make_experiment(
+    channels={"biomass": observations}, y0={"biomass": 0.1, "substrate": 10.0}
+)
+```
+
+Only the structure and shapes of `state_like` matter. A part may be an array of any
+shape, dicts may be nested, and a `NamedTuple` or an `eqx.Module` works too.
+
+- On a trajectory, each part has the time axis in front: `[T]` for a number,
+  `[T, ...]` for an array. `trajectory.state` from `simulate` has the same form.
+- `simulate_fn` and `initial_state_fn` take and return the named form as well.
+  `Objective(trajectory_penalty_fn=)` receives it, with parts of shape `[N, T, ...]`.
+- Every experiment's `y0` needs the same parts, and a mismatch is reported by name.
+- A tuple `SolverConfig(atol=)` has one entry per number in the state, in JAX's order,
+  which **sorts dict keys**: `biomass` before `substrate` above, however you wrote them.
+- `save_dataset` stores dict states only.
+
+Fits, predictions and likelihoods match those of the flat model.
+
 ## Learned initial states
 
 By default the solve starts from the data's `y0`. When part of that state was

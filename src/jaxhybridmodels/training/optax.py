@@ -1381,7 +1381,7 @@ def train_with_optax(
             model.predictors,
             dataset,
             config,
-            objective=objective,
+            objective=model._own_objective(objective),
             simulate_fn=model.simulate_fn,
             state_to_output=model.state_to_output,
             solver=model.solver,
@@ -2144,7 +2144,7 @@ def _fit_ensemble(
     predictors = model.predictors
 
     # Resolved before the dashboard opens; see _train_with_optax.
-    resolved = _resolve_objective(objective, predictors, dataset, config)
+    resolved = _resolve_objective(model._own_objective(objective), predictors, dataset, config)
     ui_ = _select_ui(ui, verbose)
     ui_.on_run_start(total_steps=config.total_steps, num_phases=len(config.phases))
     with close_run_on_error(ui_):
