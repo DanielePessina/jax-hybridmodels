@@ -32,7 +32,8 @@ experiment = hm.make_experiment(
 `ChannelObs` is keyword-only: `ts`, `values`, and an optional `variance`
 (default 1.0, a scalar or one value per observation). `y0_fn(covariates,
 channels)` returns the full initial state, which may include unobserved
-components. Pass `y0=` instead when the state is known directly; give one or
+components. Either may give a dict of named parts, for a model with a
+[`state_like`](/guide/model-interface#named-states). Pass `y0=` instead when the state is known directly; give one or
 the other.
 
 `exp_id` names the experiment in predictions and must be unique within a

@@ -58,6 +58,8 @@ import jax.random as jr
 import numpy as np
 from jaxtyping import Array, ArrayLike, Bool, Float, Int
 
+from jaxhybridmodels._state import StateLayout, float_leaves, is_structured
+
 
 class ChannelObs(eqx.Module):
     """What one measured quantity of one experiment was observed to be, and when.
@@ -271,12 +273,13 @@ class Experiment(eqx.Module):
         and a :class:`Signal` for each measured input that does.
         Every experiment passed to one ``make_dataset`` call must define the
         same keys and shapes.
-    y0 : Float[Array, "S"]
+    y0 : Float[Array, "S"] or a pytree
         Full model state at ``t0`` (or the first observation time), of length
         ``S``. Built by the user's
         ``y0_fn`` hook when the experiment is constructed. The state may
         contain components that are never observed, so ``S`` need not equal
-        the channel count. The framework never inspects ``S``.
+        the channel count. The framework never inspects ``S``. A pytree, such as
+        a dict of named parts, goes with a model that has a ``state_like``.
     channels : dict[str, ChannelObs]
         Sparse observations, one entry per measured quantity. Must contain
         every name listed in ``make_dataset(..., output_channel_names=...)``.
@@ -290,7 +293,7 @@ class Experiment(eqx.Module):
     """
 
     covariates: dict[str, Any]
-    y0: Float[Array, " S"]
+    y0: Any
     channels: dict[str, ChannelObs]
     exp_id: str = eqx.field(static=True)
     t0: float | None = eqx.field(static=True, default=None)
@@ -491,6 +494,8 @@ def make_experiment(
         convention.
     y0
         Direct initial state, as an alternative to y0_fn. Supply exactly one.
+        Either may give a pytree, such as ``{"biomass": 0.1, "substrate": 10.0}``,
+        for a model with a ``state_like``.
     """
     cov_arr: dict[str, Any] = {}
     for key, value in (covariates or {}).items():
@@ -508,10 +513,15 @@ def make_experiment(
     if t0 is not None and not np.isfinite(t0):
         raise ValueError("Experiment t0 must be finite")
     if y0_fn is not None:
-        y0 = jnp.asarray(y0_fn(cov_arr, channels))
-    else:
+        y0 = y0_fn(cov_arr, channels)
+        if not is_structured(y0):
+            y0 = jnp.asarray(y0)
+    elif not is_structured(y0):
         y0 = jnp.asarray(y0, dtype=jnp.result_type(jnp.asarray(y0).dtype, float))
-    if y0.ndim != 1:
+    if is_structured(y0):
+        y0 = float_leaves(y0)
+        StateLayout.of(y0)
+    elif y0.ndim != 1:
         raise ValueError(f"Experiment y0 must be rank-1; got shape {y0.shape}")
     return Experiment(covariates=cov_arr, y0=y0, channels=channels, exp_id=exp_id, t0=t0)
 
@@ -654,7 +664,8 @@ def experiments_from_dataframe(
         run's initial time (constant within the run).
     y0, y0_fn
         Exactly one. ``y0`` is either one state shared by every run or a
-        mapping ``{exp_id: state}``. ``y0_fn`` is the
+        mapping ``{exp_id: state}``. A state that is itself a dict needs the
+        mapping, or ``y0_fn``. ``y0_fn`` is the
         ``(covariates, channels) -> [S]`` hook of :func:`make_experiment`.
 
     Examples
@@ -1128,6 +1139,16 @@ def _warn_on_short_signals(
         )
 
 
+def _state_layout(experiment: Experiment) -> StateLayout | None:
+    """The layout of a pytree ``y0``, or None for a plain vector."""
+    return StateLayout.of(experiment.y0) if is_structured(experiment.y0) else None
+
+
+def flat_state(y0: Any) -> Array:
+    """``y0`` as the ``[S]`` vector a bucket holds."""
+    return StateLayout.of(y0).ravel(y0, what="y0") if is_structured(y0) else y0
+
+
 def _validate_experiments(
     experiments: Sequence[Experiment],
     output_channel_names: tuple[str, ...],
@@ -1159,6 +1180,12 @@ def _validate_experiments(
                     f"Inconsistent covariate shape for {key!r}: experiment "
                     f"{exp.exp_id!r} has {shape}, expected {cov_shapes[key]}"
                 )
+        layout = _state_layout(exp)
+        if layout != _state_layout(experiments[0]):
+            raise ValueError(
+                f"Inconsistent y0: experiment {exp.exp_id!r} has parts {layout}, and "
+                f"{experiments[0].exp_id!r} has {_state_layout(experiments[0])}"
+            )
         missing = [c for c in output_channel_names if c not in exp.channels]
         if missing:
             raise ValueError(
@@ -1276,7 +1303,7 @@ def _stack_bucket(
             )
             for k in cov_keys
         },
-        y0=jnp.stack([exp.y0 for exp in experiments], axis=0),
+        y0=jnp.stack([flat_state(exp.y0) for exp in experiments], axis=0),
         n_obs=mask.sum().astype(jnp.int32),
     )
 

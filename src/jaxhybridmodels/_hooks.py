@@ -16,6 +16,7 @@ import jax
 import jax.numpy as jnp
 from jaxtyping import Array
 
+from jaxhybridmodels._state import user_function
 from jaxhybridmodels.data import BucketPayload
 
 _CONTEXT = ("predictors", "covariates", "ts")
@@ -28,7 +29,7 @@ def _requested_context(state_to_output: Callable[..., Array]) -> tuple[str, ...]
     without a readable signature gets the state alone.
     """
     try:
-        parameters = list(inspect.signature(state_to_output).parameters.values())
+        parameters = list(inspect.signature(user_function(state_to_output)).parameters.values())
     except (TypeError, ValueError):
         return ()
     if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters):

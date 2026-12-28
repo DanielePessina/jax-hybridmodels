@@ -129,7 +129,8 @@ you wire it depends on where the predictor sits.
   outputs have rounded onto a bound. Charge `out_scaler.saturation` on the
   latents themselves if your model returns them.
 
-`trajectory_penalty_fn` receives the full state `[N, T, S]` and the
+`trajectory_penalty_fn` receives the full state `[N, T, S]` (named parts, for a
+model with a `state_like`) and the
 `BucketPayload`, and is added to the data loss in the same forward pass.
 
 **Probe conditions** are experiments with no measurements: each channel

@@ -71,6 +71,7 @@ import numpy as np
 import optax
 
 from jaxhybridmodels._hooks import InitialStateSimulation
+from jaxhybridmodels._state import is_structured, user_function
 from jaxhybridmodels.data import (
     ChannelObs,
     Data,
@@ -137,7 +138,11 @@ def save_dataset(path: str | Path, dataset: Dataset) -> None:
     described = []
     for i, exp in enumerate(dataset.experiments):
         at = f"experiments/{i}"
-        arrays[f"{at}/y0"] = np.asarray(exp.y0)
+        state = _dict_leaves(exp.y0) if is_structured(exp.y0) else None
+        if state is None:
+            arrays[f"{at}/y0"] = np.asarray(exp.y0)
+        else:
+            arrays.update({f"{at}/y0/{j}": np.asarray(x) for j, (_, x) in enumerate(state)})
         signals = {}
         for name, value in exp.covariates.items():
             if isinstance(value, Signal):
@@ -156,6 +161,7 @@ def save_dataset(path: str | Path, dataset: Dataset) -> None:
                 "covariates": list(exp.covariates),
                 "signals": signals,
                 "channels": list(exp.channels),
+                "state": None if state is None else [keys for keys, _ in state],
             }
         )
     index = {
@@ -169,6 +175,20 @@ def save_dataset(path: str | Path, dataset: Dataset) -> None:
     # An open file, since NumPy adds ".npz" to a path that lacks it.
     with Path(path).open("wb") as f:
         np.savez_compressed(f, **arrays)
+
+
+def _dict_leaves(state: Any) -> list[tuple[list[str], Any]]:
+    """Each leaf of a nested dict with the keys that lead to it."""
+    leaves = []
+    for path, leaf in jtu.tree_flatten_with_path(state)[0]:
+        keys = [key.key if isinstance(key, jtu.DictKey) else None for key in path]
+        if not all(isinstance(key, str) for key in keys):
+            raise TypeError(
+                "save_dataset: a pytree y0 must be a dict with string keys, nested or not, to "
+                f"be saved; got {type(state).__name__} with a leaf at {jtu.keystr(path)}"
+            )
+        leaves.append((keys, leaf))
+    return leaves
 
 
 def load_dataset(path: str | Path) -> Dataset:
@@ -217,9 +237,17 @@ def _read_experiment(arrays: Any, at: str, saved: dict[str, Any]) -> Experiment:
             )
         else:
             covariates[name] = jnp.asarray(arrays[f"{at}/covariates/{name}"])
+    y0: Any = {}
+    if saved["state"] is None:
+        y0 = jnp.asarray(arrays[f"{at}/y0"])
+    for j, keys in enumerate(saved["state"] or ()):
+        parent = y0
+        for key in keys[:-1]:
+            parent = parent.setdefault(key, {})
+        parent[keys[-1]] = jnp.asarray(arrays[f"{at}/y0/{j}"])
     return Experiment(
         covariates=covariates,
-        y0=jnp.asarray(arrays[f"{at}/y0"]),
+        y0=y0,
         channels={
             name: ChannelObs(
                 ts=arrays[f"{at}/channels/{name}/ts"],
@@ -424,6 +452,7 @@ def _describe_functions(model: HybridModel) -> dict[str, str]:
 
     def name(fn: Any) -> str:
         # An instance, such as a functools.partial, is known by its class.
+        fn = user_function(fn)
         return _callable_path(fn if hasattr(fn, "__qualname__") else type(fn))
 
     simulate = model.simulate_fn

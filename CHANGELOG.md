@@ -4,6 +4,9 @@
 
 ### Added
 
+- `HybridModel(state_like=)` lets a state have named parts, such as
+  `{"biomass": ..., "substrate": ...}`, in the vector field, `simulate_fn`,
+  `state_to_output`, `initial_state_fn`, trajectory penalties and `y0`.
 - `save_dataset` and `load_dataset` store a `Dataset` in one `.npz` file, and
   `save(..., data=, validation=)` keeps the data beside the model, back as `run.data`
   and `run.validation`.

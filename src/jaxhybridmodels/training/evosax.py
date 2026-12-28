@@ -487,7 +487,7 @@ def train_with_evosax(
             model.predictors,
             dataset,
             config,
-            objective=objective,
+            objective=model._own_objective(objective),
             simulate_fn=model.simulate_fn,
             state_to_output=model.state_to_output,
             solver=model.solver,

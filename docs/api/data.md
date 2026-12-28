@@ -54,7 +54,7 @@ not repeat a time within one channel.
 | `values` | `Float[Array, "Tc"]` | Observed channel values aligned with ``ts``. |
 | `variance` | `Float[Array, "Tc"]` | Per-observation variance used by ``masked_mle`` / ``per_experiment_mle``. A scalar passed to the constructor is broadcast to ``values.shape`` so downstream code can assume rank-1. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L62)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L64)</small>
 
 ---
 
@@ -67,7 +67,7 @@ not repeat a time within one channel.
 ```python
 Experiment(
     covariates: 'dict[str, Any]',
-    y0: "Float[Array, ' S']",
+    y0: 'Any',
     channels: 'dict[str, ChannelObs]',
     exp_id: 'str',
     t0: 'float | None' = None,
@@ -86,12 +86,12 @@ after a permutation.
 | Field | Type | Description |
 | --- | --- | --- |
 | `covariates` | `dict[str, Array | Signal]` | Named scalar or rank-1 vector conditions of the run that do not change with time, such as ``temperature_C`` or a feed composition, and a [`Signal`](/api/data#signal) for each measured input that does. Every experiment passed to one ``make_dataset`` call must define the same keys and shapes. |
-| `y0` | `Float[Array, "S"]` | Full model state at ``t0`` (or the first observation time), of length ``S``. Built by the user's ``y0_fn`` hook when the experiment is constructed. The state may contain components that are never observed, so ``S`` need not equal the channel count. The framework never inspects ``S``. |
+| `y0` | `Float[Array, "S"] or a pytree` | Full model state at ``t0`` (or the first observation time), of length ``S``. Built by the user's ``y0_fn`` hook when the experiment is constructed. The state may contain components that are never observed, so ``S`` need not equal the channel count. The framework never inspects ``S``. A pytree, such as a dict of named parts, goes with a model that has a ``state_like``. |
 | `channels` | `dict[str, ChannelObs]` | Sparse observations, one entry per measured quantity. Must contain every name listed in ``make_dataset(..., output_channel_names=...)``. |
 | `exp_id` | `str` | Identifier, unique within a dataset; ``make_dataset`` names an empty one ``experiment_<i>``. A static field, so it is not a JAX array leaf and never reaches a compiled kernel as data. |
 | `t0` | `float | None` | Initial state time, added to the union axis as an unobserved row. None means ``y0`` is the state at the first observation. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L258)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L260)</small>
 
 ---
 
@@ -130,7 +130,7 @@ For an input described by a formula, such as a ramp, use
 | `kind` |  | ``"linear"`` joins the points with straight lines, for a sampled quantity. ``"previous"`` holds each value until the next point, for a set point or a feed switched at known times. |
 | `stops` |  | Whether the solver ends a step at each point where the signal jumps or bends (see `jump_ts`). Without it, an adaptive solver can step over a short pulse unseen. A log with thousands of points then takes at least as many steps, so turn it off for a dense signal that is smooth compared with the dynamics. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L144)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L146)</small>
 
 <a id="signaljump_ts"></a>
 
@@ -141,7 +141,7 @@ Times for ``SolverConfig.diffeqsolve(jump_ts=)``, empty when ``stops`` is off.
 One entry per point. A point where nothing changes, such as a repeated
 set point, is ``inf``, which the solver ignores.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L222)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L224)</small>
 
 ---
 
@@ -185,9 +185,9 @@ moment initialised to zero being the common case.
 | `y0_fn` |  | Hook ``(covariates, channels) -> [S]`` building the full initial state, where ``S`` is the state dimension the user's ``simulate_fn`` integrates. |
 | `exp_id` |  | Optional human-readable id copied to ``Experiment.exp_id``. ``make_dataset`` names an experiment that has none. |
 | `t0` |  | Initial state time, at or before the first observation. Added as an unobserved integration point. None preserves the first-observation convention. |
-| `y0` |  | Direct initial state, as an alternative to y0_fn. Supply exactly one. |
+| `y0` |  | Direct initial state, as an alternative to y0_fn. Supply exactly one. Either may give a pytree, such as ``{"biomass": 0.1, "substrate": 10.0}``, for a model with a ``state_like``. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L450)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L453)</small>
 
 ---
 
@@ -229,7 +229,7 @@ sampled at different times.
 | `variance` |  | A scalar for every cell, a length-``D`` sequence with one value per channel, or a ``[T, D]`` array. Read only at observed cells. |
 | `covariates, exp_id, t0, y0, y0_fn` |  | As for [`make_experiment`](/api/data#make_experiment). Supply exactly one of ``y0`` and ``y0_fn``. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L519)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L529)</small>
 
 ---
 
@@ -279,7 +279,7 @@ Experiments come back in order of first appearance, each built by
 | `signals, signal_kind` |  | Columns of inputs that change within a run, in the same two forms. Each becomes a [`Signal`](/api/data#signal) of that ``kind`` among the covariates, from the rows where it is not ``NaN``. A row may hold a signal and no channel. |
 | `variance` |  | None for unit variance, one number for every cell, or a mapping ``{channel: column or number}``. Channels missing from the mapping get unit variance. |
 | `t0` |  | None, one initial time for every run, or a column holding each run's initial time (constant within the run). |
-| `y0, y0_fn` |  | Exactly one. ``y0`` is either one state shared by every run or a mapping ``{exp_id: state}``. ``y0_fn`` is the ``(covariates, channels) -> [S]`` hook of [`make_experiment`](/api/data#make_experiment). |
+| `y0, y0_fn` |  | Exactly one. ``y0`` is either one state shared by every run or a mapping ``{exp_id: state}``. A state that is itself a dict needs the mapping, or ``y0_fn``. ``y0_fn`` is the ``(covariates, channels) -> [S]`` hook of [`make_experiment`](/api/data#make_experiment). |
 
 **Examples**
 
@@ -295,7 +295,7 @@ Experiments come back in order of first appearance, each built by
         y0_fn=lambda cov, ch: jnp.array([ch["conc"].values[0], 0.0, 0.0]),
     )
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L603)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L613)</small>
 
 ---
 
@@ -355,7 +355,7 @@ channels. Experiments come back in order of first appearance.
         y0_fn=lambda covariates, channels: jnp.array([1.0]),
     )
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L728)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L739)</small>
 
 ---
 
@@ -420,7 +420,7 @@ n_obs : Int[Array, ""]
     its own denominator. Kept because examples and smoke scripts assert
     dataset shape with it (R-D4).
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L299)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L302)</small>
 
 ---
 
@@ -456,7 +456,7 @@ prediction and training take it as a separate argument.
 | `_locations` | `tuple[tuple[int, int], ...]` | ``(bucket, row)`` of each source experiment, in the same order. |
 | `_max_buckets` | `int | None` | The limit given to ``make_dataset``, kept so that a split or a resample applies it again to its own experiments. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L394)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L397)</small>
 
 <a id="datasetexperiments"></a>
 
@@ -467,7 +467,7 @@ The source experiments in the order given to ``make_dataset``.
 Every ``exp_id`` is nonempty and unique. Empty for a dataset built
 by hand from raw payloads.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L431)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L434)</small>
 
 ---
 
@@ -530,7 +530,7 @@ the model, is passed to prediction and training separately.
 | --- | --- | --- |
 | `Dataset` |  | ``bucket_payloads`` ordered ascending by ``T``, with the (named) experiments kept on ``Dataset.experiments``. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1302)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1329)</small>
 
 ---
 
@@ -577,7 +577,7 @@ ensemble whose members saw different resamples.
 | --- | --- | --- |
 | `Dataset` |  | A new dataset of ``n_experiments`` experiments (some duplicated), re-bucketed from scratch. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1501)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1528)</small>
 
 ---
 
@@ -623,7 +623,7 @@ payloads and no experiments, so it cannot be split again.
 | --- | --- | --- |
 | `tuple[Dataset, Dataset, Dataset]` |  | ``(train_dataset, validation_dataset, test_dataset)``. |
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1576)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1603)</small>
 
 ---
 
@@ -644,4 +644,4 @@ debugging and example output. Each line reports the bucket's ``N``
 (experiments), ``T`` (union timestamp axis), ``D`` (channels), and the
 fraction of ``[N, T, D]`` cells the mask marks as real observations.
 
-<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1284)</small>
+<small>[Source](https://github.com/DanielePessina/jax-hybridmodels/blob/main/src/jaxhybridmodels/data.py#L1311)</small>
